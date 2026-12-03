@@ -145,9 +145,39 @@ test('schema preserves document fields and marks user fields volatile, not compa
   const { default: z } = await import(hostSchemaUrl.href);
   const schema = buildConfigSchema(z);
   for (const key of ['preset', 'presets', 'roles', 'orchestrator', 'mcpServers', 'advanced']) assert.equal(schema.dict[key].meta.volatile, true, key);
+  for (const key of [
+    'setDefaultAgent', 'replaceBuiltinSubagents', 'sessionPresetRouting', 'liveConfigRefresh',
+    'stripOrchestratorModel', 'compactSidebar', 'sidebarShowHiddenAgents', 'tui', 'sidebar', 'autoUpdate',
+    'questionTimeoutMs', 'disabled_agents', 'disabled_mcps', 'disabled_tools', 'disabled_skills',
+    'disabled_hooks', 'disabled_commands', 'multiplexer', 'interview', 'backgroundJobs', 'fallback',
+    'council', 'companion', 'acpAgents', 'marketplace',
+  ]) assert.equal(schema.dict[key].meta.volatile, true, key);
   assert.notEqual(schema.dict.verbose.meta.volatile, true);
-  const parsed = schema({ roles: { oracle: { model: 'native', effort: 'xhigh', mcps: ['docs'] } }, mcpServers: { docs: { transport: 'stdio', command: 'node', args: ['server'] } } });
+  const parsed = schema({
+    roles: { oracle: { model: 'native', effort: 'xhigh', mcps: ['docs'] } },
+    mcpServers: { docs: { transport: 'stdio', command: 'node', args: ['server'] } },
+    disabled_agents: ['observer'], setDefaultAgent: true, questionTimeoutMs: 1000,
+    council: { seats: [{ id: 'alpha' }] },
+  });
   assert.equal(parsed.roles.get().oracle.model, 'native');
   assert.equal(parsed.mcpServers.get().docs.command, 'node');
+  assert.deepEqual(parsed.disabled_agents.get(), ['observer']);
+  assert.equal(parsed.setDefaultAgent.get(), true);
+  assert.equal(parsed.questionTimeoutMs.get(), 1000);
+  assert.deepEqual(parsed.council.get(), { seats: [{ id: 'alpha' }] });
+  assert.equal(parsed.disabled_hooks.get(), undefined);
   assert.throws(() => schema({ roles: { oracle: { effort: 'invalid space' } } }));
+});
+
+test('schema omits defaults for absent top-level values', { skip: hostSchemaSkip }, async () => {
+  const { default: z } = await import(hostSchemaUrl.href);
+  const schema = buildConfigSchema(z);
+  const parsed = schema({});
+  for (const key of [
+    'setDefaultAgent', 'replaceBuiltinSubagents', 'sessionPresetRouting', 'liveConfigRefresh',
+    'stripOrchestratorModel', 'compactSidebar', 'sidebarShowHiddenAgents', 'tui', 'sidebar', 'autoUpdate',
+    'questionTimeoutMs', 'disabled_agents', 'disabled_mcps', 'disabled_tools', 'disabled_skills',
+    'disabled_hooks', 'disabled_commands', 'multiplexer', 'interview', 'backgroundJobs', 'fallback',
+    'council', 'companion', 'acpAgents', 'marketplace',
+  ]) assert.equal(parsed[key].get(), undefined, key + ' must not acquire a default');
 });

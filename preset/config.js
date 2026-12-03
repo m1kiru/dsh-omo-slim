@@ -385,8 +385,16 @@ function toEngineConfig(defaults, user) {
   const disabledAgents = Array.isArray(user.disabled_agents)
     ? user.disabled_agents.filter((entry) => typeof entry === 'string')
     : [];
+  const topLevelOverrides = {};
+  // Only fields the DSH compiler consumes are folded in. The remaining
+  // top-level keys stay in the user layer: forwarding them would suggest a
+  // runtime effect the compiler does not implement.
+  for (const key of ['disabled_mcps', 'disabled_tools', 'disabled_skills']) {
+    if (user[key] !== undefined) topLevelOverrides[key] = clone(user[key]);
+  }
 
   return {
+    ...topLevelOverrides,
     preset: presetName,
     presets: { [presetName]: { agents } },
     mcpServers: clone(mcpServers),

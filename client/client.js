@@ -207,6 +207,89 @@ window.__ModuleLoader__.load({
     // String-valued advanced fields (no numeric parsing, no shipped base).
     const ADVANCED_TEXT_FIELDS = ['personaAppend'];
     const PERSONA_APPEND_MAX = 8000;
+    const SETTINGS_LIST_FIELDS = ['disabled_agents', 'disabled_mcps', 'disabled_tools', 'disabled_skills', 'disabled_hooks', 'disabled_commands'];
+    const SETTINGS_BOOLEAN_FIELDS = ['setDefaultAgent', 'replaceBuiltinSubagents', 'sessionPresetRouting', 'liveConfigRefresh', 'stripOrchestratorModel', 'compactSidebar', 'sidebarShowHiddenAgents'];
+    const SETTINGS_INERT_SWITCHES = ['tui', 'sidebar', 'autoUpdate'];
+    const SETTINGS_JSON_FIELDS = ['multiplexer', 'interview', 'backgroundJobs', 'fallback', 'council', 'companion', 'acpAgents', 'marketplace'];
+    const SETTINGS_INERT_JSON = new Set(['multiplexer', 'interview', 'backgroundJobs', 'fallback', 'companion', 'acpAgents', 'marketplace']);
+
+    /** Multiline/line text -> trimmed, de-duplicated string list (empty entries dropped). */
+    function parseStringList(raw) {
+      if (Array.isArray(raw)) return raw.filter((entry) => typeof entry === 'string' && entry.trim() !== '').map((entry) => entry.trim());
+      if (typeof raw !== 'string') return [];
+      return [...new Set(raw.split(/[\n,]+/).map((entry) => entry.trim()).filter((entry) => entry !== ''))];
+    }
+
+    /** A stored list -> the text shown in its textarea (absent reads as empty). */
+    function stringListText(value) {
+      return Array.isArray(value) ? value.join(', ') : '';
+    }
+
+    /** A stored JSON object -> the pretty text shown in its textarea. */
+    function jsonFieldText(value) {
+      if (value === undefined || value === null) return '';
+      try {
+        return JSON.stringify(value, null, 2);
+      } catch {
+        return '';
+      }
+    }
+
+    /**
+     * Parse one JSON textarea.
+     * @returns {{ok: true, value: object|undefined} | {ok: false}}
+     * An empty box means "inherit" (undefined); a non-empty value must be a
+     * plain object, because every declared field is an object in the schema.
+     */
+    function parseJsonField(raw) {
+      if (raw === undefined || raw === null || String(raw).trim() === '') return { ok: true, value: undefined };
+      let parsed;
+      try {
+        parsed = JSON.parse(String(raw));
+      } catch {
+        return { ok: false };
+      }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false };
+      return { ok: true, value: parsed };
+    }
+
+    /** Validate the ms timeout box: empty = inherit, otherwise a finite number >= 0. */
+    function parseQuestionTimeout(raw) {
+      if (raw === undefined || raw === null || String(raw).trim() === '') return { ok: true, value: undefined };
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0) return { ok: false };
+      return { ok: true, value: n };
+    }
+
+    function settingsDraft(value, base) {
+      const lists = {};
+      for (const field of SETTINGS_LIST_FIELDS) lists[field] = stringListText(value?.[field] ?? base?.[field]);
+      const booleans = {};
+      for (const field of SETTINGS_BOOLEAN_FIELDS) {
+        const stored = value?.[field] ?? base?.[field];
+        // Absent means "not overridden"; the switch renders OFF for it. Keeping
+        // it undefined (not false) is what lets the planner leave a clean user
+        // layer alone on an unrelated save.
+        booleans[field] = typeof stored === 'boolean' ? stored : undefined;
+      }
+      const json = {};
+      for (const field of SETTINGS_JSON_FIELDS) json[field] = jsonFieldText(value?.[field] ?? base?.[field]);
+      const timeout = value?.questionTimeoutMs ?? base?.questionTimeoutMs;
+      return {
+        lists,
+        booleans,
+        questionTimeoutMs: typeof timeout === 'number' ? String(timeout) : '',
+        json,
+      };
+    }
+
+    /** Whether any new top-level setting holds a staged (invalid) value. */
+    function settingsDraftInvalid(settings) {
+      if (settings === undefined) return false;
+      if (parseQuestionTimeout(settings.questionTimeoutMs).ok === false) return true;
+      return SETTINGS_JSON_FIELDS.some((field) => parseJsonField(settings.json?.[field]).ok === false);
+    }
+
     // The host rejects these too; the card must not stage them in the first place.
     const personaAppendInvalid = (value) =>
       typeof value === 'string' && (value.length > PERSONA_APPEND_MAX || value.includes('{{'));
@@ -399,6 +482,45 @@ window.__ModuleLoader__.load({
       deleteProfileNotFound: 'Профиль больше не существует. Возможно, его удалили в другом окне.',
       deleteProfileIsDefault: 'Это профиль по умолчанию для новых сессий. Сначала назначьте другой профиль.',
       deleteProfileDirty: 'В профиле есть несохранённые изменения. При удалении они тоже будут потеряны.',
+      settingsBehavior: 'Поведение',
+      settingsBehaviorHint: 'Списки исключений верхнего уровня. Разделяйте элементы запятыми или переводами строк; пустое поле означает значение по умолчанию.',
+      settings_disabled_agents: 'Отключённые агенты',
+      settings_disabled_mcps: 'Отключённые MCP-серверы',
+      settings_disabled_tools: 'Отключённые инструменты',
+      settings_disabled_skills: 'Отключённые навыки',
+      settings_disabled_hooks: 'Отключённые хуки',
+      settingsHooksHint: 'В DSH действуют только реализованные хуки; неизвестные имена и hooks без DSH-эквивалента остаются неактивными.',
+      settings_disabled_commands: 'Отключённые команды',
+      settingsCommandsHint: 'В DSH пока нет слоя управления этими upstream-командами: список сохраняется, но не применяется.',
+      settingsSwitches: 'Переключатели',
+      settingsSwitchesHint: 'Булевы параметры сохраняются в конфигурации; текущая среда DSH не использует их в runtime.',
+      settings_setDefaultAgent: 'Назначать агента по умолчанию',
+      settings_replaceBuiltinSubagents: 'Заменять встроенных субагентов',
+      settings_sessionPresetRouting: 'Маршрутизация пресета по сессии',
+      settings_liveConfigRefresh: 'Обновлять конфигурацию на лету',
+      settings_stripOrchestratorModel: 'Убирать модель оркестратора',
+      settings_compactSidebar: 'Компактная боковая панель',
+      settings_sidebarShowHiddenAgents: 'Показывать скрытых агентов',
+      settings_tui: 'TUI',
+      settings_sidebar: 'Боковая панель',
+      settings_autoUpdate: 'Автообновление',
+      inertOpenCodeOnly: 'Только OpenCode, в DSH не применяется',
+      settingsNumeric: 'Числовые параметры',
+      settings_questionTimeoutMs: 'Тайм-аут вопроса, мс',
+      settingsQuestionTimeoutHint: 'Пустое поле означает значение по умолчанию. Допустимо конечное число не меньше нуля. Значение сохраняется, но runtime DSH его не применяет.',
+      settingsTimeoutInvalid: 'Укажите неотрицательное число миллисекунд или оставьте поле пустым.',
+      settingsJson: 'Дополнительно (JSON)',
+      settingsJsonHint: 'Объекты JSON верхнего уровня. Пустое поле означает значение по умолчанию; невалидный JSON блокирует сохранение.',
+      settings_multiplexer: 'Multiplexer',
+      settings_interview: 'Interview',
+      settings_backgroundJobs: 'Фоновые задачи',
+      settings_fallback: 'Fallback',
+      settings_council: 'Совет',
+      settingsCouncilHint: 'Список мест совета применяется, если он соответствует включённым участникам; при меньшем числе мест council не монтируется.',
+      settings_companion: 'Companion',
+      settings_acpAgents: 'ACP-агенты',
+      settings_marketplace: 'Marketplace',
+      settingsJsonInvalid: 'Невалидный JSON: ожидается объект.',
     };
     const en = {
       desc: 'Expert-role subagent delegation preset and settings.',
@@ -504,6 +626,45 @@ window.__ModuleLoader__.load({
       deleteProfileNotFound: 'That configuration no longer exists; another window may have deleted it.',
       deleteProfileIsDefault: 'This is the new-session default. Set another configuration as the default first.',
       deleteProfileDirty: 'This configuration has unsaved edits; deleting also discards them.',
+      settingsBehavior: 'Behavior',
+      settingsBehaviorHint: 'Top-level exclusion lists. Separate items with commas or line breaks; an empty field means the default.',
+      settings_disabled_agents: 'Disabled agents',
+      settings_disabled_mcps: 'Disabled MCP servers',
+      settings_disabled_tools: 'Disabled tools',
+      settings_disabled_skills: 'Disabled skills',
+      settings_disabled_hooks: 'Disabled hooks',
+      settingsHooksHint: 'Only hooks with a DSH implementation take effect; unknown names and hooks without a DSH equivalent stay inactive.',
+      settings_disabled_commands: 'Disabled commands',
+      settingsCommandsHint: 'DSH has no control layer for these upstream commands yet: the list is saved, not applied.',
+      settingsSwitches: 'Switches',
+      settingsSwitchesHint: 'Top-level boolean options. They are saved to the configuration; the DSH runtime does not currently act on them.',
+      settings_setDefaultAgent: 'Set the default agent',
+      settings_replaceBuiltinSubagents: 'Replace built-in subagents',
+      settings_sessionPresetRouting: 'Session preset routing',
+      settings_liveConfigRefresh: 'Refresh configuration live',
+      settings_stripOrchestratorModel: 'Strip orchestrator model',
+      settings_compactSidebar: 'Compact sidebar',
+      settings_sidebarShowHiddenAgents: 'Show hidden agents in sidebar',
+      settings_tui: 'TUI',
+      settings_sidebar: 'Sidebar',
+      settings_autoUpdate: 'Automatic updates',
+      inertOpenCodeOnly: 'OpenCode only, not applied in DSH',
+      settingsNumeric: 'Numeric settings',
+      settings_questionTimeoutMs: 'Question timeout, ms',
+      settingsQuestionTimeoutHint: 'Empty uses the default. Enter a finite number greater than or equal to zero. Saved to the configuration; not applied by the DSH runtime.',
+      settingsTimeoutInvalid: 'Enter a non-negative timeout in milliseconds, or leave the field empty.',
+      settingsJson: 'Advanced (JSON)',
+      settingsJsonHint: 'Top-level JSON objects. Empty uses the default; invalid JSON blocks saving.',
+      settings_multiplexer: 'Multiplexer',
+      settings_interview: 'Interview',
+      settings_backgroundJobs: 'Background jobs',
+      settings_fallback: 'Fallback',
+      settings_council: 'Council',
+      settingsCouncilHint: 'The seat list applies while it matches the enabled seats; with fewer than two seats the council does not mount.',
+      settings_companion: 'Companion',
+      settings_acpAgents: 'ACP agents',
+      settings_marketplace: 'Marketplace',
+      settingsJsonInvalid: 'Invalid JSON: an object is required.',
     };
 
     // ------------------------------------------------------------- utilities
@@ -578,7 +739,53 @@ window.__ModuleLoader__.load({
               : undefined,
         };
       }
-      return { preset: presetName, roles };
+      return { preset: presetName, roles, settings: settingsDraft(value, base) };
+    }
+
+    /**
+     * Top-level write ops for the OMO Slim fields the card exposes. Pure.
+     *
+     * Absent/empty values mean inherit: no op when the user layer has nothing
+     * there either. An override equal to the base is unset, mirroring the role
+     * layer. Arrays and JSON objects are compared structurally; the timeout is
+     * compared numerically (the draft holds the input string).
+     * @returns ops shaped like the settings mutate contract.
+     */
+    function planSettingsOps(base, user, settings) {
+      const ops = [];
+      if (settings === undefined) return ops;
+      const consider = (field, draftValue) => {
+        const uv = user?.[field];
+        if (draftValue === undefined) {
+          if (uv !== undefined) ops.push({ op: 'unset', path: [field] });
+          return;
+        }
+        if (deepEqualJson(draftValue, base?.[field])) {
+          if (uv !== undefined) ops.push({ op: 'unset', path: [field] });
+          return;
+        }
+        if (!deepEqualJson(uv, draftValue)) ops.push({ op: 'set', path: [field], value: draftValue });
+      };
+      // An empty list is "no override", not an explicit empty array: writing []
+      // would defeat a shipped default (observer is disabled by default).
+      for (const field of SETTINGS_LIST_FIELDS) {
+        const value = parseStringList(settings.lists?.[field]);
+        consider(field, value.length === 0 ? undefined : value);
+      }
+      for (const field of SETTINGS_BOOLEAN_FIELDS) {
+        const value = settings.booleans?.[field];
+        if (typeof value !== 'boolean') { consider(field, undefined); continue; }
+        // A switch returning to the shipped setting clears the override.
+        const baseValue = typeof base?.[field] === 'boolean' ? base[field] : false;
+        consider(field, value === baseValue ? undefined : value);
+      }
+      const timeout = parseQuestionTimeout(settings.questionTimeoutMs);
+      consider('questionTimeoutMs', timeout.ok ? timeout.value : undefined);
+      for (const field of SETTINGS_JSON_FIELDS) {
+        const parsed = parseJsonField(settings.json?.[field]);
+        consider(field, parsed.ok ? parsed.value : undefined);
+      }
+      return ops;
     }
 
     /**
@@ -634,6 +841,7 @@ window.__ModuleLoader__.load({
           }
         }
       }
+      for (const op of planSettingsOps(base, user, draft.settings)) ops.push(op);
       return ops;
     }
 
@@ -752,6 +960,13 @@ window.__ModuleLoader__.load({
       return {
         preset: presetName,
         mcpServers: { ...(base?.mcpServers ?? {}), ...(config.mcpServers ?? {}) },
+        // Top-level OMO Slim options a custom profile may override. Only keys
+        // present in the profile document are carried; absent keys stay absent
+        // so buildDraft falls back to the shipped/effective value.
+        ...Object.fromEntries([
+          ...SETTINGS_LIST_FIELDS, ...SETTINGS_BOOLEAN_FIELDS,
+          'questionTimeoutMs', ...SETTINGS_JSON_FIELDS,
+        ].filter((key) => config[key] !== undefined).map((key) => [key, cloneJson(config[key])])),
         presets: {
           ...(base?.presets ?? {}),
           [presetName]: {
@@ -910,6 +1125,36 @@ window.__ModuleLoader__.load({
           advanced[field] = value;
         }
         if (Object.keys(advanced).length > 0) out.advanced.roles[roleId] = advanced;
+      }
+      // Top-level settings a custom profile overrides: written only when they
+      // differ from the baseline draft, exactly like the role layer.
+      const settings = draft?.settings;
+      if (settings !== undefined) {
+        const baseSettings = baselineDraft.settings ?? {};
+        const record = {};
+        for (const field of SETTINGS_LIST_FIELDS) {
+          const value = parseStringList(settings.lists?.[field]);
+          if (value.length === 0 || deepEqualJson(value, parseStringList(baseSettings.lists?.[field]))) continue;
+          record[field] = value;
+        }
+        for (const field of SETTINGS_BOOLEAN_FIELDS) {
+          const user = settings.booleans?.[field];
+          if (typeof user !== 'boolean') continue;
+          const baseValue = typeof baseSettings.booleans?.[field] === 'boolean' ? baseSettings.booleans[field] : false;
+          if (user === baseValue) continue;
+          record[field] = user;
+        }
+        const timeout = parseQuestionTimeout(settings.questionTimeoutMs);
+        if (timeout.ok && timeout.value !== undefined && timeout.value !== parseQuestionTimeout(baseSettings.questionTimeoutMs).value) {
+          record.questionTimeoutMs = timeout.value;
+        }
+        for (const field of SETTINGS_JSON_FIELDS) {
+          const parsed = parseJsonField(settings.json?.[field]);
+          if (!parsed.ok || parsed.value === undefined) continue;
+          if (deepEqualJson(parsed.value, parseJsonField(baseSettings.json?.[field]).value)) continue;
+          record[field] = parsed.value;
+        }
+        Object.assign(out, record);
       }
       return out;
     }
@@ -1269,6 +1514,107 @@ window.__ModuleLoader__.load({
 
     // -------------------------------------------------------------- card
     /**
+     * Top-level OMO Slim options: list fields, boolean switches, the interview
+     * timeout, and JSON objects. Layout mirrors the role rows (one bordered
+     * group per concern). Inert OpenCode-only controls stay visible but say so;
+     * they are persisted as configuration, which is honest about parity.
+     */
+    function TopLevelSettings({ settings, writable, onChange, t }) {
+      const list = settings?.lists ?? {};
+      const booleans = settings?.booleans ?? {};
+      const json = settings?.json ?? {};
+      const updateList = (field) => (event) => onChange({ lists: { ...list, [field]: event.target.value } });
+      const updateBoolean = (field, value) => onChange({ booleans: { ...booleans, [field]: value } });
+      const updateJson = (field) => (event) => onChange({ json: { ...json, [field]: event.target.value } });
+      const multiLineStyle = {
+        ...controlStyle, height: 'auto', padding: '6px 8px', boxSizing: 'border-box',
+        minHeight: 52, resize: 'vertical', fontFamily: 'inherit', width: '100%',
+      };
+      const group = (title, children, hint) => React.createElement('div', {
+        style: { border: `1px solid ${color.border}`, borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 },
+      },
+        title ? React.createElement('span', { style: { fontSize: 13, fontWeight: 600, color: color.text } }, title) : null,
+        hint ? React.createElement('span', { style: { fontSize: 11, lineHeight: '16px', color: color.tertiary } }, hint) : null,
+        ...children);
+
+      const behavior = group(t('settingsBehavior'), [
+        React.createElement('span', { key: 'hint', style: { fontSize: 11, lineHeight: '16px', color: color.tertiary } }, t('settingsBehaviorHint')),
+        ...SETTINGS_LIST_FIELDS.map((field) => React.createElement(Field, {
+          key: field, label: t('settings_' + field), grow: false,
+          hint: field === 'disabled_hooks' ? t('settingsHooksHint')
+            : field === 'disabled_commands' ? t('settingsCommandsHint') : undefined,
+        }, React.createElement('textarea', {
+          value: list[field] ?? '',
+          rows: 2,
+          placeholder: ' ',
+          disabled: !writable,
+          onChange: updateList(field),
+          style: multiLineStyle,
+        }))),
+      ], undefined);
+
+      const switchRows = [];
+      for (const field of SETTINGS_BOOLEAN_FIELDS) {
+        switchRows.push(React.createElement('div', { key: field, style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } },
+          React.createElement(Switch, {
+            checked: booleans[field] === true,
+            disabled: !writable,
+            label: t('settings_' + field),
+            onChange: () => updateBoolean(field, booleans[field] !== true),
+          }),
+          React.createElement('span', { style: { fontSize: 13, color: color.text, minWidth: 0 } }, t('settings_' + field))));
+      }
+      for (const field of SETTINGS_INERT_SWITCHES) {
+        switchRows.push(React.createElement('div', { key: field, style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 } },
+          React.createElement('span', { style: { fontSize: 13, color: color.tertiary, minWidth: 0 } }, t('settings_' + field)),
+          React.createElement('span', { style: { fontSize: 11, color: color.warn } }, t('inertOpenCodeOnly'))));
+      }
+      const switches = group(t('settingsSwitches'), switchRows, t('settingsSwitchesHint'));
+
+      const numeric = group(t('settingsNumeric'), [
+        React.createElement(Field, { key: 'timeout', label: t('settings_questionTimeoutMs'), hint: t('settingsQuestionTimeoutHint'), grow: false },
+          React.createElement(ui.Input, {
+            value: settings?.questionTimeoutMs ?? '',
+            placeholder: ' ',
+            inputMode: 'numeric',
+            disabled: !writable,
+            onChange: (event) => onChange({ questionTimeoutMs: event.target.value }),
+            style: controlStyle,
+          })),
+        parseQuestionTimeout(settings?.questionTimeoutMs).ok
+          ? null
+          : React.createElement('span', { key: 'timeout-error', style: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' } }, t('settingsTimeoutInvalid')),
+      ], undefined);
+
+      const jsonRows = [];
+      for (const field of SETTINGS_JSON_FIELDS) {
+        const parsed = parseJsonField(json[field]);
+        jsonRows.push(React.createElement('div', { key: field, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+          React.createElement(Field, {
+            label: `${t('settings_' + field)}${SETTINGS_INERT_JSON.has(field) ? ' — ' + t('inertOpenCodeOnly') : ''}`,
+            grow: false,
+          },
+            React.createElement('textarea', {
+              value: json[field] ?? '',
+              rows: 3,
+              placeholder: ' ',
+              disabled: !writable,
+              onChange: updateJson(field),
+              style: { ...multiLineStyle, minHeight: 64, fontFamily: 'monospace', fontSize: 12 },
+            })),
+          field === 'council' && parsed.ok
+            ? React.createElement('span', { style: { fontSize: 11, lineHeight: '16px', color: color.tertiary } }, t('settingsCouncilHint'))
+            : null,
+          parsed.ok ? null : React.createElement('span', {
+            style: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' },
+          }, t('settingsJsonInvalid'))));
+      }
+      const jsonGroup = group(t('settingsJson'), jsonRows, t('settingsJsonHint'));
+
+      return React.createElement(React.Fragment, null, behavior, switches, numeric, jsonGroup);
+    }
+
+    /**
      * The orchestrator as the card can identify it. The host catalog exposes
      * the deployment default, not the session's live selection, so the card
      * labels that route honestly, falls back to an explicit "inherits the
@@ -1465,12 +1811,28 @@ window.__ModuleLoader__.load({
           // failing here (observer ships disabled) would lock the whole card
           // on any model that does not offer that level.
           || effortGatesSave(role, models.groups);
-      });
+      }) || settingsDraftInvalid(current.settings);
 
       const changeRole = (roleId, patch) => {
         setDraft((previous) => {
           const next = previous ?? buildDraft(editEffective, editEffective?.advanced, base);
           return { ...next, roles: { ...next.roles, [roleId]: { ...next.roles[roleId], ...patch } } };
+        });
+      };
+      const changeSettings = (patch) => {
+        setDraft((previous) => {
+          const next = previous ?? buildDraft(editEffective, editEffective?.advanced, base);
+          const settings = next.settings ?? settingsDraft(editEffective, base);
+          return {
+            ...next,
+            settings: {
+              ...settings,
+              ...patch,
+              lists: { ...settings.lists, ...(patch.lists ?? {}) },
+              booleans: { ...settings.booleans, ...(patch.booleans ?? {}) },
+              json: { ...settings.json, ...(patch.json ?? {}) },
+            },
+          };
         });
       };
       const toggleAdvanced = (roleId) => {
@@ -1872,6 +2234,9 @@ window.__ModuleLoader__.load({
       const orchestratorSection = React.createElement(OrchestratorSection, {
         models, role: orchestratorEntry, t,
       });
+      const topLevelSettings = React.createElement(TopLevelSettings, {
+        settings: current.settings, writable, onChange: changeSettings, t,
+      });
 
       // The profile strip lives at the top of the expanded card: choosing a
       // profile only changes WHAT is edited; the session is untouched.
@@ -2020,6 +2385,7 @@ window.__ModuleLoader__.load({
         actions,
         orchestratorSection,
         roleRows,
+        topLevelSettings,
         !writable ? React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, color: color.warn, fontSize: 12 } },
           renderIcon(ui, ICON_WARNING, { size: 14 }), t('readOnly')) : null,
         React.createElement('span', { style: { fontSize: 11, color: color.tertiary } }, t('effectiveHint')),
@@ -2079,6 +2445,17 @@ window.__ModuleLoader__.load({
     exports.REQUIRED_PRIMITIVES = REQUIRED_PRIMITIVES;
     exports.missingPrimitives = missingPrimitives;
     exports.planUserOps = planUserOps;
+    exports.planSettingsOps = planSettingsOps;
+    exports.parseStringList = parseStringList;
+    exports.parseJsonField = parseJsonField;
+    exports.parseQuestionTimeout = parseQuestionTimeout;
+    exports.settingsDraftInvalid = settingsDraftInvalid;
+    exports.TopLevelSettings = TopLevelSettings;
+    exports.SETTINGS_LIST_FIELDS = SETTINGS_LIST_FIELDS;
+    exports.SETTINGS_BOOLEAN_FIELDS = SETTINGS_BOOLEAN_FIELDS;
+    exports.SETTINGS_INERT_SWITCHES = SETTINGS_INERT_SWITCHES;
+    exports.SETTINGS_JSON_FIELDS = SETTINGS_JSON_FIELDS;
+    exports.SETTINGS_INERT_JSON = SETTINGS_INERT_JSON;
     exports.buildDraft = buildDraft;
     exports.effortOptionsFor = effortOptionsFor;
     exports.effortLabel = effortLabel;

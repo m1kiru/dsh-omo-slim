@@ -640,42 +640,65 @@ export function councilActive(roles) {
 
 // ------------------------------------------------------------ hook gating
 /**
- * Hooks this port implements. Every other `disabled_hooks` value is a real
- * upstream hook name that has no DSH port yet: disabling it is honest (there is
- * nothing to turn off) and the user is told so once per name.
+ * Hook name -> how this port carries it.
+ *   `row`     mounts a preset module (a `disabled_hooks` entry drops the row);
+ *   `section` lives inside a row another name also owns (`council-inject`
+ *             only silences the council section);
+ *   `config`  is a capability the preset turns on at a host row
+ *             (`apply-patch` is `applyPatch: true` on `tool-fs`), so disabling
+ *             it strips that value rather than unmounting the row;
+ *   `inert`   has no DSH 0.2.3 equivalent: warn once per name, mount nothing.
  */
-export const IMPLEMENTED_HOOKS = Object.freeze(['phase-reminder', 'tool-loop-guard', 'council-inject']);
+export const HOOK_SUPPORT = Object.freeze({
+  'phase-reminder': { kind: 'row', row: 'phase-reminder' },
+  'tool-loop-guard': { kind: 'row', row: 'tool-loop-guard' },
+  'search-path-guard': { kind: 'row', row: 'search-path-guard' },
+  'absolute-path-rescue': { kind: 'row', row: 'absolute-path-rescue' },
+  'cache-monitor': { kind: 'row', row: 'cache-monitor' },
+  'deepwork-goal': { kind: 'row', row: 'deepwork-goal' },
+  'council-inject': { kind: 'section' },
+  'apply-patch': { kind: 'config' },
+  'chat-headers': { kind: 'inert' },
+  'foreground-fallback': { kind: 'inert' },
+});
+
+/** Hooks that mount a preset row (a `disabled_hooks` entry drops it). */
+export const IMPLEMENTED_HOOKS = Object.freeze(
+  Object.keys(HOOK_SUPPORT).filter((hook) => HOOK_SUPPORT[hook].kind === 'row'),
+);
 
 /** Hook name -> the preset row that carries it. */
-export const HOOK_ROWS = Object.freeze({
-  'phase-reminder': 'phase-reminder',
-  'tool-loop-guard': 'tool-loop-guard',
-});
+export const HOOK_ROWS = Object.freeze(Object.fromEntries(
+  IMPLEMENTED_HOOKS.map((hook) => [hook, HOOK_SUPPORT[hook].row]),
+));
 
 /**
  * Resolve `disabled_hooks` into what the mounting layer must change. Pure.
  * `council-inject` keeps the council rows and suppresses only the section.
  * @param {Record<string, unknown>} [document]
- * @returns {{disabledRows: Set<string>, councilDisabled: boolean, unimplemented: string[]}}
+ * @returns {{disabledRows: Set<string>, councilDisabled: boolean, disabledConfig: Set<string>, inert: string[], unknown: string[]}}
  */
 export function hookGating(document) {
-  const disabled = Array.isArray(document?.disabled_hooks)
-    ? [...new Set(document.disabled_hooks.filter((entry) => typeof entry === 'string'))]
-    : [];
+  const disabled = [...new Set(
+    (Array.isArray(document?.disabled_hooks) ? document.disabled_hooks : [])
+      .filter((entry) => typeof entry === 'string'),
+  )];
   const set = new Set(disabled);
   return {
-    disabledRows: new Set(Object.keys(HOOK_ROWS).filter((hook) => set.has(hook)).map((hook) => HOOK_ROWS[hook])),
+    disabledRows: new Set(IMPLEMENTED_HOOKS.filter((hook) => set.has(hook)).map((hook) => HOOK_ROWS[hook])),
     councilDisabled: set.has('council-inject'),
-    unimplemented: disabled.filter((hook) => !IMPLEMENTED_HOOKS.includes(hook)),
+    disabledConfig: new Set(disabled.filter((hook) => HOOK_SUPPORT[hook]?.kind === 'config')),
+    inert: disabled.filter((hook) => HOOK_SUPPORT[hook]?.kind === 'inert'),
+    unknown: disabled.filter((hook) => HOOK_SUPPORT[hook] === undefined),
   };
 }
 
-/** Unimplemented-hook notices already printed (mount runs per composition). */
-const unimplementedHookWarned = new Set();
+/** One-time notices already printed (mount runs per composition). */
+const hookWarned = new Set();
 
 /** Reset the one-time notice ledger (tests). */
 export function resetHookWarningsForTests() {
-  unimplementedHookWarned.clear();
+  hookWarned.clear();
 }
 
 /**
@@ -696,17 +719,21 @@ export function hookGatingFor(ctx, document) {
   } catch {
     return hookGating({});
   }
-  for (const hook of gating.unimplemented) {
-    if (unimplementedHookWarned.has(hook)) continue;
-    unimplementedHookWarned.add(hook);
-    ctx?.logger?.warn?.('dsh-omo-slim: hook ' + hook + ' not implemented in DSH port v1');
-  }
+  const warnOnce = (hook, message) => {
+    const key = hook + '\u0000' + message;
+    if (hookWarned.has(key)) return;
+    hookWarned.add(key);
+    ctx?.logger?.warn?.('dsh-omo-slim: ' + message);
+  };
+  for (const hook of gating.inert) warnOnce(hook, hook + ': not supported on this DSH line');
+  for (const hook of gating.unknown) warnOnce(hook, 'hook ' + hook + ' not implemented in DSH port v1');
   return gating;
 }
 
 /**
- * Drop the rows a disabled hook owns, and tell council-mode to stay silent for
- * `council-inject`. Group children are filtered too.
+ * Drop the rows a disabled hook owns, strip the config a `config` hook turned
+ * on, and tell council-mode to stay silent for `council-inject`. Group children
+ * are filtered too.
  * @param {ReadonlyArray<Record<string, unknown>>} rows
  * @param {ReturnType<typeof hookGating>} gating
  * @returns {Array<Record<string, unknown>>}
@@ -718,12 +745,25 @@ export function applyHookGating(rows, gating) {
       out.push(row);
       continue;
     }
+    // A hook that owns a whole row drops it.
     if (gating.disabledRows.has(row.id)) continue;
     let next = row;
-    if (row.group && Array.isArray(row.config)) next = { ...next, config: applyHookGating(row.config, gating) };
+    if (row.id === 'tool-fs' && gating.disabledConfig.has('apply-patch') && row.config?.applyPatch === true) {
+      const rest = { ...row.config };
+      delete rest.applyPatch;
+      if (Object.keys(rest).length === 0) {
+        next = { ...next };
+        delete next.config;
+      } else {
+        next = { ...next, config: rest };
+      }
+    }
+    // `council-inject` owns only the section: keep this module mounted for its
+    // role rows and pass the specific opt-out to it.
     if (next.id === 'council-mode' && gating.councilDisabled) {
       next = { ...next, config: { ...(next.config ?? {}), disabledHooks: ['council-inject'] } };
     }
+    if (next.group && Array.isArray(next.config)) next = { ...next, config: applyHookGating(next.config, gating) };
     out.push(next);
   }
   return out;

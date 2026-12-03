@@ -121,7 +121,7 @@ export const plugins = [
   // the one that cannot start here, so each is gated by its own platform.
   { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: js("process.platform === 'win32'") },
   { id: 'tool-pwsh', name: '@deepseek-ai/dsh-tool-pwsh', disabled: js("process.platform !== 'win32'") },
-  { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs' },
+  { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs', config: { applyPatch: true } },
   { id: 'tool-fs-search', name: '@deepseek-ai/dsh-tool-fs-search', config: { sampleOverCapGlobResults: false } },
   { id: 'tool-jobs', name: '@deepseek-ai/dsh-tool-jobs' },
   { id: 'tool-goal', name: '@deepseek-ai/dsh-tool-goal' },
@@ -189,6 +189,13 @@ export const plugins = [
       { id: 'phase-reminder', name: here('phase-reminder.js') },
       { id: 'sandbox-strip', name: here('sandbox-strip.js') },
       { id: 'tool-loop-guard', name: here('tool-loop-guard.js') },
+      // R3 config-gated hooks: each row is a single confirmed mechanism
+      // (pre-execute guard, session/event observer, or goal-fed section) and
+      // `disabled_hooks` drops it. Nothing here widens the tool schema.
+      { id: 'search-path-guard', name: here('search-path-guard.js') },
+      { id: 'absolute-path-rescue', name: here('absolute-path-rescue.js') },
+      { id: 'cache-monitor', name: here('cache-monitor.js') },
+      { id: 'deepwork-goal', name: here('deepwork-goal.js') },
     ],
   },
   { id: 'role-mcp', name: here('role-mcp.js') },

@@ -29,9 +29,9 @@ test('preset metadata exactly matches the upstream preset declaration', () => {
 test('native model-facing tool composition matches upstream without optional new tools', () => {
   const isNative = entry => entry.name.startsWith('@deepseek-ai/');
   // Persona is asserted separately (only its platform-shell suffix is added).
-  // tool-web and tool-subagent-control are asserted separately too: their
-  // configs deliberately differ from the upstream text, see below.
-  const separatelyAsserted = new Set(['persona', 'tool-web', 'tool-subagent-control']);
+  // tool-web, tool-subagent-control and tool-fs are asserted separately too:
+  // their configs deliberately differ from the upstream text, see below.
+  const separatelyAsserted = new Set(['persona', 'tool-web', 'tool-subagent-control', 'tool-fs']);
   const normalized = rows => flatten(rows).filter(isNative).map(entry => ({
     id: entry.id, name: entry.name,
     ...(entry.disabled === undefined ? {} : { disabled: entry.disabled }),
@@ -49,6 +49,10 @@ test('native model-facing tool composition matches upstream without optional new
   // host base's own control row to interrupt:false, while this preset's
   // persona and early-close ledger contract around interrupt_agent.
   assert.deepEqual(row('tool-subagent-control').config, { interrupt: true });
+  // R3 config-level apply-patch port: upstream exposes apply_patch by schema
+  // default; this preset states the opt-in explicitly so older verified lines
+  // keep the capability and the divergence is audit-tracked.
+  assert.deepEqual(row('tool-fs').config, { applyPatch: true });
   for (const id of ['skill-filesystem', 'tool-skill', 'command-goal', 'present', 'tool-plugin-manager', 'tool-subagent-fork']) {
     assert.equal(row(id), undefined, 'not an upstream tool: ' + id);
   }

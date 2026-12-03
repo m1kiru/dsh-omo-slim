@@ -157,11 +157,11 @@ test('the phase reminder renders for the top-level agent only', () => {
 
 // ------------------------------------------------------------- disabled_hooks
 
-test('hookGating maps the three implemented hooks', () => {
-  const gating = hookGating({ disabled_hooks: ['phase-reminder', 'council-inject', 'deepwork-goal'] });
-  assert.deepEqual([...gating.disabledRows], ['phase-reminder']);
+test('hookGating maps implemented hooks and leaves unknown names alone', () => {
+  const gating = hookGating({ disabled_hooks: ['phase-reminder', 'council-inject', 'deepwork-goal', 'not-a-hook'] });
+  assert.deepEqual([...gating.disabledRows], ['phase-reminder', 'deepwork-goal']);
   assert.equal(gating.councilDisabled, true);
-  assert.deepEqual(gating.unimplemented, ['deepwork-goal']);
+  assert.deepEqual(gating.unknown, ['not-a-hook']);
 });
 
 test('a disabled phase-reminder row is dropped from the preset', () => {
@@ -197,15 +197,15 @@ test('a disabled council section registers nothing', () => {
   assert.equal(registered, false, 'the section is suppressed, not emptied');
 });
 
-test('other enum values are no-ops that warn once per name', () => {
+test('other enum values are no-ops that warn once per unknown name', () => {
   resetHookWarningsForTests();
   const warnings = [];
   const ctx = { logger: { warn: (message) => warnings.push(String(message)) } };
-  const gating = hookGatingFor(ctx, { disabled_hooks: ['deepwork-goal', 'cache-monitor', 'phase-reminder'] });
-  assert.deepEqual(gating.disabledRows.size, 1, 'phase-reminder is the only mounted hook named');
-  assert.equal(warnings.length, 2, 'one warning per unimplemented name');
-  assert.ok(warnings.every((line) => /hook (deepwork-goal|cache-monitor) not implemented in DSH port v1/.test(line)));
-  hookGatingFor(ctx, { disabled_hooks: ['deepwork-goal'] });
+  const gating = hookGatingFor(ctx, { disabled_hooks: ['not-a-hook', 'unknown-too', 'phase-reminder'] });
+  assert.deepEqual([...gating.disabledRows], ['phase-reminder']);
+  assert.equal(warnings.length, 2, 'one warning per unknown name');
+  assert.ok(warnings.every((line) => /hook (not-a-hook|unknown-too) not implemented in DSH port v1/.test(line)));
+  hookGatingFor(ctx, { disabled_hooks: ['not-a-hook'] });
   assert.equal(warnings.length, 2, 'the same name warns only once');
   resetHookWarningsForTests();
 });

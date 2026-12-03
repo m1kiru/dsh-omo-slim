@@ -33,13 +33,12 @@ const DIVERGENCES = [
   },
   {
     id: 'tool-fs',
-    reason: 'the host base sets applyPatch:false from 0.2.2 (a new schema key, default false); '
-      + 'the preset row omits the key because earlier verified lines have no such config. '
-      + 'Both hosts therefore resolve the same effective value: 0.2.2 defaults it to false, '
-      + 'and older lines do not know the tool at all.',
-    // Only a host that declares the key creates the divergence; earlier lines
-    // have nothing to diverge from.
-    when: (hostRow, ownRow) => hostRow.config?.applyPatch !== undefined && ownRow.config?.applyPatch === undefined,
+    reason: 'the preset sets applyPatch:true and tracks this divergence from the host base '
+      + '(0.2.3-alpha.2 defaults applyPatch to the resolved edit value; the base row states nothing, '
+      + 'so the effective default is the same). The explicit value also keeps apply_patch on older '
+      + 'verified lines whose tool-fs predates the key. The R3 apply-patch port is this config-level '
+      + 'opt-in, not a tool-execution hook.',
+    when: (hostRow, ownRow) => ownRow.config?.applyPatch === true,
   },
   {
     id: 'tool-subagent-control',

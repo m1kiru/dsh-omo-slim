@@ -1,0 +1,32 @@
+# dsh-omo-slim spike bundle patch (local install only)
+#
+# Minimal shell of the dsh-omo-slim preset for a DSH 0.2.3-alpha.3 host:
+# one host row that proves this package's own code loads, and one preset
+# declaration with two basic host plugins. It carries no engine, no roles and
+# no client half; it exists only to check that the bundle/preset frame mounts.
+#
+# Row names are package specifiers resolved by the profile: this package is
+# installed into the profile, and '@deepseek-ai/*' resolve from the host
+# installation. The preset row id follows the loader convention preset-<id>.
+- insert:
+    - id: dsh-omo-slim-spike
+      name: '@local/dsh-omo-slim-spike'
+    - id: preset-dsh-omo-slim-spike
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: dsh-omo-slim-spike
+        name: OMO Slim Spike
+        description: Compatibility spike for the dsh-omo-slim preset shell.
+        order: 90
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: ''
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: false
+              write: false
+              edit: false

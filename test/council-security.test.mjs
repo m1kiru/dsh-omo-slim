@@ -6,6 +6,7 @@
 //   * a failed restrict must reject the delegation, never fail open;
 //   * the persona section renders literally so a user {variable} cannot abort a
 //     strict-interpolation host turn.
+import './isolate-env.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

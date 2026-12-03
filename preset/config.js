@@ -5,7 +5,9 @@
 //   2. named profile                                 (omdsProfiles.read)
 //   3. native settings                               (configEditor ns)
 //   4. $DSH_HOME/oh-my-dsh-slim.json                  (the documented user file)
-//   5. defaults.json bundled with the preset
+//   5. workspace .opencode/oh-my-opencode-slim.json[c]
+//   6. OpenCode config directory oh-my-opencode-slim.json[c]
+//   7. defaults.json bundled with the preset
 //
 // The preset document keeps the 0.1.x shape (`presets.<name>` holds flat role
 // objects) because the settings card and the profile registry write it. This
@@ -110,21 +112,69 @@ function userConfigPath() {
   return undefined;
 }
 
+/** File names an omo-slim document may use in OpenCode directories. */
+const OPENCODE_CONFIG_NAMES = ['oh-my-opencode-slim.jsonc', 'oh-my-opencode-slim.json'];
+
+/**
+ * The OpenCode config directory: `$OPENCODE_CONFIG_DIR` when set, otherwise
+ * `~/.config/opencode`.
+ * @param {string} [home]
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {string}
+ */
+export function openCodeConfigDir(home = homedir(), env = process.env) {
+  const configured = env.OPENCODE_CONFIG_DIR;
+  if (typeof configured === 'string' && configured.trim() !== '') return configured;
+  return join(home, '.config', 'opencode');
+}
+
+/** The home directory an env object describes. */
+function homeFrom(env, fallback = homedir()) {
+  const home = env?.HOME;
+  return typeof home === 'string' && home.length > 0 ? home : fallback;
+}
+
+/**
+ * Lowest-priority config candidates, in order: the workspace `.opencode`
+ * directory, then the user's OpenCode config directory. Explicit DSH and
+ * environment sources always win over these.
+ * @param {string} [cwd]
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {string[]}
+ */
+export function openCodeConfigCandidates(cwd = process.cwd(), env = process.env, home = homeFrom(env)) {
+  const names = new Set();
+  const dirs = [
+    ...(typeof cwd === 'string' && cwd.length > 0 ? [join(cwd, '.opencode')] : []),
+    openCodeConfigDir(home, env),
+  ];
+  for (const dir of dirs) {
+    for (const name of OPENCODE_CONFIG_NAMES) {
+      const candidate = join(dir, name);
+      if (!names.has(candidate)) names.add(candidate);
+    }
+  }
+  return [...names];
+}
+
 /** Maximum size of a prompt file; larger files are ignored with a warning. */
 export const PROMPT_FILE_MAX_BYTES = 64 * 1024;
 
 /**
  * Where prompt files are looked up: the workspace-local directory first, then
- * the user-level one under DSH_HOME (the omo-slim convention adapted to DSH).
+ * the user-level one under DSH_HOME, then the OpenCode config directory (the
+ * omo-slim convention adapted to DSH).
  * @param {string} [cwd]
  * @param {Record<string, string|undefined>} [env]
  * @returns {string[]}
  */
 export function promptCandidateDirs(cwd = process.cwd(), env = process.env) {
   const dirs = [];
+  const home = homeFrom(env);
   if (typeof cwd === 'string' && cwd.length > 0) dirs.push(join(cwd, '.opencode', 'oh-my-opencode-slim'));
-  const home = typeof env.DSH_HOME === 'string' && env.DSH_HOME.length > 0 ? env.DSH_HOME : join(homedir(), '.dsh');
-  dirs.push(join(home, 'oh-my-opencode-slim'));
+  const dshHome = typeof env.DSH_HOME === 'string' && env.DSH_HOME.length > 0 ? env.DSH_HOME : join(home, '.dsh');
+  dirs.push(join(dshHome, 'oh-my-opencode-slim'));
+  dirs.push(join(openCodeConfigDir(home, env), 'oh-my-opencode-slim'));
   return dirs;
 }
 
@@ -223,6 +273,16 @@ function collectDocument(ctx) {
   if (native !== undefined) return { doc: native, source: 'DSH plugin settings: ' + SETTINGS_NS };
   const path = userConfigPath();
   if (path !== undefined && existsSync(path)) return { doc: readJson(path), source: path };
+  // Lowest-priority sources: an OpenCode workspace or config-directory document.
+  // They are read as JSONC and never override a DSH-owned file.
+  for (const candidate of openCodeConfigCandidates()) {
+    if (!existsSync(candidate)) continue;
+    try {
+      return { doc: parseJsonc(readFileSync(candidate, 'utf8')), source: candidate };
+    } catch (error) {
+      throw new Error('dsh-omo-slim: invalid JSON configuration at ' + candidate + ': ' + error.message);
+    }
+  }
   return { doc: {}, source: path ?? 'bundled defaults.json' };
 }
 
@@ -301,12 +361,21 @@ function foldRole(roleId, base, override, advanced) {
   // allow list is exhaustive once present, so an accidental [] must not become
   // "allow nothing".
   if (Array.isArray(merged.tools) && merged.tools.length === 0) delete merged.tools;
-  const routeProvider = typeof merged.provider === 'string' && merged.provider !== '';
-  const routeModel = typeof merged.model === 'string' && merged.model !== '';
-  if (routeProvider !== routeModel) warnHalfRoute(roleId, routeProvider);
-  if (!routeProvider || !routeModel) {
+  const structuredModel = Array.isArray(merged.model)
+    || (merged.model !== null && typeof merged.model === 'object' && !Array.isArray(merged.model));
+  if (structuredModel) {
+    // An OpenCode document may express a route as a model list with variants.
+    // The engine resolves it entry by entry, so it is passed through untouched;
+    // a flat provider prefix would compete with the list.
     delete merged.provider;
-    delete merged.model;
+  } else {
+    const routeProvider = typeof merged.provider === 'string' && merged.provider !== '';
+    const routeModel = typeof merged.model === 'string' && merged.model !== '';
+    if (routeProvider !== routeModel) warnHalfRoute(roleId, routeProvider);
+    if (!routeProvider || !routeModel) {
+      delete merged.provider;
+      delete merged.model;
+    }
   }
   if (merged.enabled === undefined) merged.enabled = true;
   if (FORCE_DISABLED_ROLES.has(roleId)) {
@@ -324,7 +393,7 @@ function foldRole(roleId, base, override, advanced) {
  * Fold the bundled defaults and the winning document into the engine's shape.
  * Arrays replace whole, like the engine's own merge.
  */
-function toEngineConfig(defaults, user) {
+function toEngineConfig(defaults, user, warnings = []) {
   const presetName = selectPresetName(defaults, user);
   // A named preset that neither the bundle nor the document defines is a typo,
   // not a request to fall back: upstream rejects it and the settings card
@@ -336,6 +405,36 @@ function toEngineConfig(defaults, user) {
   const defaultRoles = presetRoles(defaults, presetName, { fallbackToDefault: true });
   const userRoles = presetRoles(user, presetName);
   const advancedRoles = user.advanced?.roles ?? {};
+  const userAgents = user.agents && typeof user.agents === 'object' && !Array.isArray(user.agents)
+    ? user.agents
+    : {};
+  const ignoredAgentIds = Object.keys(userAgents).filter((roleId) => !ROSTER.includes(roleId));
+  for (const roleId of ignoredAgentIds) {
+    warnings.push({
+      path: 'agents.' + roleId,
+      message: 'agent "' + roleId + '" is not available in the DSH roster; skipping it',
+    });
+  }
+  const rawUserCouncilPresets = user.council?.presets;
+  const userCouncilPresets = rawUserCouncilPresets && typeof rawUserCouncilPresets === 'object' && !Array.isArray(rawUserCouncilPresets)
+    ? rawUserCouncilPresets
+    : {};
+  const knownSeatNames = new Set(['alpha', 'beta', 'gamma']);
+  const knownCouncilPresetIds = [];
+  const unknownCouncilPresetIds = new Set();
+  for (const preset of Object.values(userCouncilPresets)) {
+    if (!preset || typeof preset !== 'object' || Array.isArray(preset)) continue;
+    for (const seatName of Object.keys(preset)) {
+      if (knownSeatNames.has(seatName)) knownCouncilPresetIds.push(seatName);
+      else unknownCouncilPresetIds.add(seatName);
+    }
+  }
+  for (const seatName of unknownCouncilPresetIds) {
+    warnings.push({
+      path: 'council.presets',
+      message: 'council preset seat "' + seatName + '" is not available in the DSH roster; skipping it',
+    });
+  }
   // Seat selection and the synthesizer are derived: a bundled `enabled: false`
   // is a display default, not a user decision, so it must not beat
   // council.seats / seat overrides. Only an explicit user entry keeps it.
@@ -351,7 +450,7 @@ function toEngineConfig(defaults, user) {
   for (const roleId of ROSTER) {
     const entry = foldRole(roleId, defaultRoles[roleId], userRoles[roleId], advancedRoles[roleId]);
     if (roleId === 'orchestrator' && entry.mcps === undefined) entry.mcps = [];
-    validateRole(roleId, entry, mcpServers);
+    validateRole(roleId, entry, mcpServers, warnings);
     if (derivedRoles.has(roleId) && userRoles[roleId]?.enabled === undefined) delete entry.enabled;
     if (Object.keys(entry).length === 0) continue;
     rawAgents[roleId] = entry;
@@ -365,7 +464,7 @@ function toEngineConfig(defaults, user) {
     const advancedSeat = advancedRoles[seatRoleId];
     const entry = foldRole(seatRoleId, councillor ?? RUNTIME_DEFAULTS[seatRoleId], seatEntry, advancedSeat);
     entry.mcps ??= [];
-    validateRole(seatRoleId, entry, mcpServers);
+    validateRole(seatRoleId, entry, mcpServers, warnings);
     if (userRoles[seatRoleId]?.enabled === undefined && seatEntry?.enabled === undefined) delete entry.enabled;
     agents[seatRoleId] = toAgent(entry);
   }
@@ -380,6 +479,10 @@ function toEngineConfig(defaults, user) {
     council.seats = clone(userCouncil.seats);
   } else if (seatInputs.length > 0) {
     council.seats = seatInputs;
+  } else if (knownCouncilPresetIds.length > 0) {
+    council.seats = [...new Set(knownCouncilPresetIds)]
+      .slice(0, COUNCILLOR_ROLE_IDS.length)
+      .map((id) => ({ id }));
   }
 
   const disabledAgents = Array.isArray(user.disabled_agents)
@@ -424,7 +527,7 @@ function assertValidConfig(config) {
   return validation;
 }
 
-function validateRole(roleId, role, servers) {
+function validateRole(roleId, role, servers, warnings = []) {
   if (!role || typeof role !== 'object' || Array.isArray(role)) {
     throw new Error('dsh-omo-slim: role "' + roleId + '" must be an object');
   }
@@ -442,8 +545,21 @@ function validateRole(roleId, role, servers) {
       throw new Error('dsh-omo-slim: ' + roleId + '.personaAppend must not contain {{...}}: role persona text is rendered literally');
     }
   }
-  if (role.mcps !== undefined && (!Array.isArray(role.mcps) || role.mcps.some((name) => typeof name !== 'string' || !servers[name]))) {
-    throw new Error('dsh-omo-slim: ' + roleId + '.mcps references an unknown MCP server');
+  if (role.mcps !== undefined && !Array.isArray(role.mcps)) {
+    throw new Error('dsh-omo-slim: ' + roleId + '.mcps must be an array');
+  }
+  if (Array.isArray(role.mcps)) {
+    const unknown = role.mcps.filter((name) => typeof name !== 'string' || !servers[name]);
+    if (unknown.length > 0) {
+      // An OpenCode document may name MCP servers this DSH host does not
+      // declare. That is a missing capability, not a broken document: drop the
+      // unknown names and keep the rest.
+      warnings.push({
+        path: roleId + '.mcps',
+        message: 'unknown MCP server(s) ' + unknown.map((name) => JSON.stringify(name)).join(', ') + '; dropping them',
+      });
+      role.mcps = role.mcps.filter((name) => typeof name === 'string' && servers[name]);
+    }
   }
 }
 
@@ -461,7 +577,7 @@ function validateServer(name, server) {
 }
 
 /** Run the engine pipeline and compile rows for one engine document. */
-function compileDocument(engineConfig, options = {}) {
+function compileDocument(engineConfig, options = {}, adapterWarnings = []) {
   const resolved = resolveEngineConfig(engineConfig);
   if (!resolved.valid) {
     const detail = resolved.errors.map((issue) => `${issue.path || '<root>'}: ${issue.message}`).join('; ');
@@ -496,7 +612,7 @@ function compileDocument(engineConfig, options = {}) {
   return {
     config: resolved.resolvedConfig,
     effectiveAgents: resolved.effectiveAgents,
-    warnings: [...resolved.warnings, ...promptWarnings, ...rows.warnings],
+    warnings: [...adapterWarnings, ...resolved.warnings, ...promptWarnings, ...rows.warnings],
     rows: [...rows],
     definition: rows.definition,
     personas: rows.personas,
@@ -599,8 +715,9 @@ export function mountRoleRows(options = {}) {
 export function loadConfig(ctx) {
   const defaults = readDefaults();
   const { doc, source, profileId } = collectDocument(ctx);
-  const engineConfig = toEngineConfig(defaults, doc);
-  const compiled = compileDocument(engineConfig);
+  const adapterWarnings = [];
+  const engineConfig = toEngineConfig(defaults, doc, adapterWarnings);
+  const compiled = compileDocument(engineConfig, {}, adapterWarnings);
   const roles = rolesFromRows(compiled.rows, compiled.config?.presets?.[engineConfig.preset]?.agents);
   // The orchestrator is not a mounted role row; its effective document is the
   // shipped preset entry overlaid by the user's entry, exactly like upstream.
@@ -781,7 +898,8 @@ export function applyHookGating(rows, gating) {
 export function validateConfigDocument(doc) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new TypeError('profile config must be a JSON object');
   const defaults = readDefaults();
-  const engineConfig = toEngineConfig(defaults, doc);
+  const adapterWarnings = [];
+  const engineConfig = toEngineConfig(defaults, doc, adapterWarnings);
   assertValidConfig(engineConfig);
 }
 

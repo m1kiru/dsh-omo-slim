@@ -16,7 +16,7 @@ const saved = {};
 
 before(() => {
   root = mkdtempSync(join(tmpdir(), 'omo-slim-prompt-files-'));
-  for (const name of ['DSH_HOME', 'OH_MY_DSH_SLIM_CONFIG', 'OH_MY_DSH_SLIM_PROFILE_DIR']) {
+  for (const name of ['DSH_HOME', 'OH_MY_DSH_SLIM_CONFIG', 'OH_MY_DSH_SLIM_PROFILE_DIR', 'HOME', 'OPENCODE_CONFIG_DIR']) {
     saved[name] = process.env[name];
   }
 });
@@ -146,10 +146,67 @@ test('prompt files from DSH_HOME reach a resolved configuration', () => {
   assert.equal(config.roles.oracle.persona, PERSONAS.oracle + '\n\nAppended by the home directory.');
 });
 
-test('the candidate order is workspace then DSH_HOME', () => {
-  const dirs = promptCandidateDirs('/work/project', { DSH_HOME: '/home/u/.dsh' });
+test('the candidate order is workspace, DSH_HOME, then the OpenCode config dir', () => {
+  const dirs = promptCandidateDirs('/work/project', {
+    DSH_HOME: '/home/u/.dsh',
+    OPENCODE_CONFIG_DIR: '/home/u/.config/opencode',
+  });
   assert.deepEqual(dirs, [
     join('/work/project', '.opencode', 'oh-my-opencode-slim'),
     join('/home/u/.dsh', 'oh-my-opencode-slim'),
+    join('/home/u/.config/opencode', 'oh-my-opencode-slim'),
   ]);
+});
+
+test('an OpenCode append file applies when no DSH or workspace file exists', () => {
+  const home = join(root, 'opencode-only');
+  const opencode = join(home, '.config', 'opencode', 'oh-my-opencode-slim');
+  mkdirSync(opencode, { recursive: true });
+  writeFileSync(join(opencode, 'oracle_append.md'), 'From the OpenCode config dir.');
+  process.env.HOME = home;
+  process.env.OPENCODE_CONFIG_DIR = join(home, '.config', 'opencode');
+  process.env.DSH_HOME = join(home, 'dsh');
+  mkdirSync(join(home, 'dsh', 'oh-my-opencode-slim'), { recursive: true });
+  process.env.OH_MY_DSH_SLIM_CONFIG = join(home, 'absent.json');
+  delete process.env.OH_MY_DSH_SLIM_PROFILE_DIR;
+  try {
+    const config = loadConfig();
+    assert.equal(config.roles.oracle.persona, PERSONAS.oracle + '\n\nFrom the OpenCode config dir.');
+  } finally {
+    delete process.env.OPENCODE_CONFIG_DIR;
+  }
+});
+
+test('DSH_HOME and workspace prompt files beat the OpenCode config dir', () => {
+  const home = join(root, 'opencode-lowest');
+  const workspace = join(home, 'workspace');
+  const opencode = join(home, '.config', 'opencode', 'oh-my-opencode-slim');
+  mkdirSync(join(workspace, '.opencode', 'oh-my-opencode-slim'), { recursive: true });
+  mkdirSync(opencode, { recursive: true });
+  writeFileSync(join(opencode, 'oracle.md'), 'OpenCode replacement.');
+  const dsh = join(home, 'dsh', 'oh-my-opencode-slim');
+  mkdirSync(dsh, { recursive: true });
+  writeFileSync(join(dsh, 'oracle.md'), 'DSH replacement.');
+  writeFileSync(join(workspace, '.opencode', 'oh-my-opencode-slim', 'oracle.md'), 'Workspace replacement.');
+
+  const env = { DSH_HOME: join(home, 'dsh'), OPENCODE_CONFIG_DIR: join(home, '.config', 'opencode') };
+  const dirs = promptCandidateDirs(workspace, env);
+  assert.deepEqual(dirs, [
+    join(workspace, '.opencode', 'oh-my-opencode-slim'),
+    join(home, 'dsh', 'oh-my-opencode-slim'),
+    opencode,
+  ]);
+  assert.equal(promptPersonas(agents, 'work', dirs).personas.oracle, 'Workspace replacement.');
+
+  process.env.HOME = home;
+  process.env.OPENCODE_CONFIG_DIR = join(home, '.config', 'opencode');
+  process.env.DSH_HOME = join(home, 'dsh');
+  process.env.OH_MY_DSH_SLIM_CONFIG = join(home, 'absent.json');
+  delete process.env.OH_MY_DSH_SLIM_PROFILE_DIR;
+  try {
+    // The loader's workspace candidate is the process cwd; DSH_HOME is next.
+    assert.equal(loadConfig().roles.oracle.persona, 'DSH replacement.');
+  } finally {
+    delete process.env.OPENCODE_CONFIG_DIR;
+  }
 });

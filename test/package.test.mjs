@@ -1,6 +1,7 @@
 // Assert the package manifest, bundle patch and mounted preset rows agree.
 // The repository keeps one package root, so there is no mirrored package copy.
 
+import './isolate-env.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

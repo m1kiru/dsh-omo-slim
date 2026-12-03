@@ -1,4 +1,5 @@
 import test from 'node:test';
+import './isolate-env.mjs';
 import assert from 'node:assert/strict';
 import { makeProfileEndpoints, profileIdForDisplayName, revisionForConfig, namedDefinition } from '../lib/profile-registry.js';
 import { bindProfileContext, loadConfig } from '../preset/config.js';

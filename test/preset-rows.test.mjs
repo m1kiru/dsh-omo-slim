@@ -10,6 +10,7 @@
 // These tests build a synthetic host node_modules tree instead of booting a
 // host: the decision is a pure function of (base patch rows, resolvable entry).
 
+import './isolate-env.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

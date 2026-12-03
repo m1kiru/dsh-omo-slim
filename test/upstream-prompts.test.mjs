@@ -1,3 +1,4 @@
+import './isolate-env.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { upstream as readUpstream } from './upstream-baseline.mjs';

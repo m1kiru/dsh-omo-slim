@@ -1,5 +1,6 @@
 // Council Mode section gating: top-level only, >= 2 seats, only seats whose
 // tools are actually mounted, and the synthesizer tool visible. Zero-cost.
+import './isolate-env.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

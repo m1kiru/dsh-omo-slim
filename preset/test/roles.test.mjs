@@ -1,3 +1,4 @@
+import '../../test/isolate-env.mjs';
 // preset/test/roles.test.mjs — the compiled omo-slim roster.
 //
 // These tests read the preset's public surface: the eight personas, the role

@@ -1,5 +1,6 @@
 // hooks-v2.test.mjs — tests the R3 hook ports, their inert degradations, and
 // disabled_hooks routing without booting a DSH host.
+import '../../test/isolate-env.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyHookGating, hookGating, hookGatingFor, resetHookWarningsForTests } from '../config.js';

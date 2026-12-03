@@ -1,6 +1,7 @@
 // Behavioral hooks v1: the pure loop-guard counter, the phase-reminder text,
 // and the disabled_hooks gate. No host is booted; the hooks are ordinary
 // modules whose integration points are covered by test/runtime.test.mjs.
+import '../../test/isolate-env.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -165,14 +166,23 @@ test('hookGating maps implemented hooks and leaves unknown names alone', () => {
 });
 
 test('a disabled phase-reminder row is dropped from the preset', () => {
-  const before = resolvedDefinition({ logger: { warn: () => {} } });
-  assert.ok(before.plugins.some((row) => row.group && row.config.some((child) => child.id === 'phase-reminder')));
-  const gating = hookGating({ disabled_hooks: ['phase-reminder'] });
-  const after = applyHookGating(definition.plugins, gating);
-  const rows = after.flatMap((row) => (row.group ? row.config : [row]));
-  assert.ok(!rows.some((row) => row.id === 'phase-reminder'), 'the phase-reminder row is gone');
-  assert.ok(rows.some((row) => row.id === 'tool-loop-guard'), 'the other hook row survives');
-  assert.ok(rows.some((row) => row.id === 'early-close-context'), 'unrelated rows survive');
+  const previous = process.env.OH_MY_DSH_SLIM_CONFIG;
+  const dir = mkdtempSync(join(tmpdir(), 'omds-hooks-defaults-'));
+  process.env.OH_MY_DSH_SLIM_CONFIG = join(dir, 'absent.json');
+  try {
+    const before = resolvedDefinition({ logger: { warn: () => {} } });
+    assert.ok(before.plugins.some((row) => row.group && row.config.some((child) => child.id === 'phase-reminder')));
+    const gating = hookGating({ disabled_hooks: ['phase-reminder'] });
+    const after = applyHookGating(definition.plugins, gating);
+    const rows = after.flatMap((row) => (row.group ? row.config : [row]));
+    assert.ok(!rows.some((row) => row.id === 'phase-reminder'), 'the phase-reminder row is gone');
+    assert.ok(rows.some((row) => row.id === 'tool-loop-guard'), 'the other hook row survives');
+    assert.ok(rows.some((row) => row.id === 'early-close-context'), 'unrelated rows survive');
+  } finally {
+    if (previous === undefined) delete process.env.OH_MY_DSH_SLIM_CONFIG;
+    else process.env.OH_MY_DSH_SLIM_CONFIG = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a disabled tool-loop-guard row is dropped; the other hook survives', () => {

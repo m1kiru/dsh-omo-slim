@@ -53,15 +53,30 @@ The bundle patch (`cordis.patch.yml`) mounts three rows: the agent preset
 
 ## Configuration
 
-The preset reads one JSON document. Precedence, highest first:
+The preset reads one JSON/JSONC document. Precedence, highest first:
 
-1. `OH_MY_DSH_SLIM_CONFIG` - explicit path to a JSON document.
+1. `OH_MY_DSH_SLIM_CONFIG` - explicit path to a JSON/JSONC document.
 2. A **named profile** selected in the settings card (`omdsProfiles` service).
 3. The profile snapshot `profile.json` under `OH_MY_DSH_SLIM_PROFILE_DIR`
    (default: the package root).
 4. The live DSH plugin settings namespace `dsh-omo-slim`.
 5. The user file `$DSH_HOME/oh-my-dsh-slim.json` (legacy name, still honoured).
-6. The bundled `preset/defaults.json`.
+6. The OpenCode workspace config `.opencode/oh-my-opencode-slim.jsonc` or
+   `.json` (lowest-priority user config source).
+7. The OpenCode config directory `oh-my-opencode-slim.jsonc` or `.json` under
+   `$OPENCODE_CONFIG_DIR` (default: `~/.config/opencode`), also lowest priority.
+8. The bundled `preset/defaults.json`.
+
+Prompt files follow a related directory precedence: workspace
+`.opencode/oh-my-opencode-slim/`, `$DSH_HOME/oh-my-opencode-slim/`, then
+`<OpenCode config dir>/oh-my-opencode-slim/`. A `<role>.md` replaces the built-in
+persona; `<role>_append.md` appends to it. Files larger than 64 KiB are ignored
+with a warning.
+
+The DSH compiler warns and skips agent names outside its roster, council-seat
+names outside `alpha`/`beta`/`gamma`, and MCP server names not declared by the
+host. OpenCode model arrays are compiled by selecting the first provider/model
+entry and retaining its variant.
 
 The document shape is validated by `engine/schema.js`
 (`validateConfig`). It recognises 32 top-level keys:

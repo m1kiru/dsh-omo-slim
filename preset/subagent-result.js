@@ -1,4 +1,4 @@
-// subagent-result.js — dsh-omo-slim companion plugin (PLAN-BACKGROUND-DELEGATION 方案 4).
+// subagent-result.js — dsh-omo-slim companion plugin (PLAN-BACKGROUND-DELEGATION scheme 4).
 //
 // A single read-only tool `subagent_result`: return the final assistant
 // message of an already-settled subagent WITHOUT resuming it. The stock

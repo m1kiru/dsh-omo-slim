@@ -304,7 +304,7 @@ test('live inventory settles inactive or non-direct entries, not catalog presenc
     const exec = { name: 'subagent_explorer', agent: harness.agent, arguments: {} };
     await harness.handlers.get('tools/pre-execute')(exec, async () => {});
     await harness.handlers.get('tools/post-execute')(exec, { content: [{ type: 'text', text: childId }] }, async () => {});
-    assert.match(harness.render(), /still running|仍在运行/);
+    assert.match(harness.render(), /still running/);
     await tick();
     assert.equal(harness.render(), '');
   }

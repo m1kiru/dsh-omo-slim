@@ -220,9 +220,9 @@ export const PRESET_ID = 'dsh-omo-slim';
 /** The preset declaration handed to the registry service. */
 export const definition = {
   id: PRESET_ID,
-  name: '极简角色委派',
+  name: 'OMO Slim',
   description:
-    '合理搭配你的模型及 Token 额度，让 DSH 按任务类型自动委派专业子代理，覆盖架构分析、UI/UX、代码实现、代码库探索与文档调研。安装后自动配置，并支持按角色设置思考强度和工具权限。',
+    'A specialist subagent delegation preset with role-based model, token, and tool settings for architecture, UI/UX, implementation, codebase exploration, and research.',
   order: 10,
   plugins,
 };

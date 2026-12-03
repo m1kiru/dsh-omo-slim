@@ -151,8 +151,8 @@ export function renderRows(rows) {
   const active = (rows ?? []).filter((entry) => entry !== void 0 && entry.status !== 'settled');
   if (active.length === 0) return '';
   const lines = active.map((entry) => entry.status === STATUS_REPORTED
-    ? `- ${entry.role} "${entry.label}" (${entry.childId}) — 已回报内容，等待正式完成通知（reported ≠ 完成）`
-    : `- ${entry.role} "${entry.label}" (${entry.childId}) — 仍在运行（started ${entry.sinceLabel}）`);
+    ? `- ${entry.role} "${entry.label}" (${entry.childId}) — reported, waiting for the final completion notice (reported ≠ done)`
+    : `- ${entry.role} "${entry.label}" (${entry.childId}) — still running (started ${entry.sinceLabel})`);
   return 'Currently running background subagents delegated by you (they have NOT settled yet):\n'
     + lines.join('\n')
     + '\nA subagent report is not its completion: only its finish notice settles it. Do not output a final conclusion while any of them is unsettled; with multiple subagents, state each one\'s status individually — never summarize them as "the subagent is done" collectively.';

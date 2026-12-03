@@ -21,9 +21,15 @@ const current = flatten(plugins);
 const row = id => current.find(entry => entry.id === id);
 const original = id => upstream.find(entry => entry.id === id);
 
-test('preset metadata exactly matches the upstream preset declaration', () => {
+test('preset metadata matches the upstream preset declaration except the localized name and description', () => {
   const metadata = yaml.load(readUpstream('preset.yml'));
-  for (const field of ['name', 'description', 'order']) assert.equal(definition[field], metadata[field]);
+  // The pinned upstream fixture stays byte-identical, so its `name` and
+  // `description` are still the original Chinese text. R4 deliberately
+  // localizes both user-visible fields; `order` keeps tracking upstream.
+  assert.equal(definition.name, 'OMO Slim');
+  assert.ok(definition.description.length > 0, 'description is not empty');
+  assert.ok(!/[^\x00-\x7f]/.test(definition.description), 'description carries no non-ASCII text');
+  assert.equal(definition.order, metadata.order);
 });
 
 test('native model-facing tool composition matches upstream without optional new tools', () => {

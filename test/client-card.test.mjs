@@ -151,7 +151,7 @@ function runApply(cardExports) {
   const events = runApply(card);
   check(events.localeRegisters.length === 1 && events.localeRegisters[0].ns === 'dsh-omo-slim',
     'locale dictionaries registered under the namespace');
-  check(events.localeRegisters[0].dicts.zh && events.localeRegisters[0].dicts.en, 'zh + en dictionaries present');
+  check(events.localeRegisters[0].dicts.ru && events.localeRegisters[0].dicts.en, 'ru + en dictionaries present');
   check(events.boundSpecs[0]?.namespace === 'dsh-omo-slim', 'settings scope bound to the namespace');
   check(events.slotInjects[0] === 'settings.section', 'card injected into the settings-page slot');
   const entry = events.registrations[0];
@@ -325,9 +325,9 @@ console.log('\n[council card]');
   // plain warning overstated the case (and fired on every default config once
   // roles began inheriting the session model).
   const distinctSeats = {
-    'councillor-alpha': { enabled: true, personaAppend: '发布工程与回滚风险' },
-    'councillor-beta': { enabled: true, personaAppend: '产品价值与用户预期' },
-    'councillor-gamma': { enabled: true, personaAppend: '正确性与安全边界' },
+    'councillor-alpha': { enabled: true, personaAppend: 'release engineering and rollback risks' },
+    'councillor-beta': { enabled: true, personaAppend: 'product value and user expectations' },
+    'councillor-gamma': { enabled: true, personaAppend: 'correctness and security boundaries' },
   };
   check(card.councilWarningKeys(warnDraft(distinctSeats)).join(',') === 'councilInheritedModelsDistinct',
     'distinct seat prompts downgrade the inherited-model warning');
@@ -339,13 +339,13 @@ console.log('\n[council card]');
   })).join(',') === 'councilSameModelDistinct', 'distinct seat prompts downgrade the same-model warning');
   check(card.councilWarningKeys(warnDraft({
     ...distinctSeats,
-    'councillor-beta': { ...distinctSeats['councillor-beta'], personaAppend: '发布工程与回滚风险' },
+    'councillor-beta': { ...distinctSeats['councillor-beta'], personaAppend: 'release engineering and rollback risks' },
   })).join(',') === 'councilInheritedModels', 'a duplicated seat prompt keeps the plain warning');
   check(card.councilWarningKeys(warnDraft({
     ...distinctSeats,
     'councillor-gamma': { ...distinctSeats['councillor-gamma'], personaAppend: '   ' },
   })).join(',') === 'councilInheritedModels', 'a blank seat prompt keeps the plain warning');
-  check(source.includes("councilInheritedModelsDistinct: '有席位未配置模型") && source.includes('councilSameModelDistinct:'),
+  check(source.includes("councilInheritedModelsDistinct: 'Некоторые участники наследуют") && source.includes('councilSameModelDistinct:'),
     'the downgraded warnings are localized');
   check(source.includes('personaAppend') && source.includes('textarea'), 'seat prompt input is part of the card bundle');
   check(source.includes('DERIVED_ENABLED_ROLES'), 'derived-enabled roles are declared');
@@ -395,8 +395,8 @@ console.log('\n[profile roster]');
   const payload = {
     defaultProfileId: 'profile-gpt-abc',
     profiles: [
-      { id: 'dsh-omo-slim', displayName: 'Minimal Role Delegation', isDefaultForNewSessions: false },
-      { id: 'profile-gpt-abc', displayName: 'GPT 系列', isDefaultForNewSessions: true, revision: 'r1', needsMigration: true, config: { preset: 'p', roles: { oracle: { model: 'gpt' } } } },
+      { id: 'dsh-omo-slim', displayName: 'OMO Slim', isDefaultForNewSessions: false },
+      { id: 'profile-gpt-abc', displayName: 'GPT Series', isDefaultForNewSessions: true, revision: 'r1', needsMigration: true, config: { preset: 'p', roles: { oracle: { model: 'gpt' } } } },
       { id: '__new__', displayName: 'ignored' },
       { id: 'some-other-preset', displayName: 'not ours — filtered by host' },
     ],
@@ -420,7 +420,7 @@ console.log('\n[profile roster]');
   const foreign = card.normalizeProfileRoster({ preset: 'p' }, {
     defaultProfileId: 'standard',
     profiles: [
-      { id: 'dsh-omo-slim', displayName: 'Minimal Role Delegation', isDefaultForNewSessions: false },
+      { id: 'dsh-omo-slim', displayName: 'OMO Slim', isDefaultForNewSessions: false },
       { id: 'profile-x', displayName: 'X', isDefaultForNewSessions: false, revision: 'r1' },
     ],
   });
@@ -450,13 +450,13 @@ console.log('\n[mergeProfileConfig]');
 console.log('\n[validateProfileName / draftToConfig]');
 {
   const roster = {
-    profiles: [{ id: 'dsh-omo-slim', displayName: '极简角色委派' }, { id: 'profile-x', displayName: 'GPT 系列' }],
+    profiles: [{ id: 'dsh-omo-slim', displayName: 'OMO Slim' }, { id: 'profile-x', displayName: 'GPT Series' }],
   };
-  check(card.validateProfileName('  新配置  ', roster.profiles).valid === true, 'trimmed non-empty name is valid');
+  check(card.validateProfileName('  new profile  ', roster.profiles).valid === true, 'trimmed non-empty name is valid');
   check(card.validateProfileName('', roster.profiles).reason === 'required', 'empty name rejected');
   check(card.validateProfileName('x'.repeat(65), roster.profiles).reason === 'too-long', 'over-64 name rejected');
-  check(card.validateProfileName('gpt 系列', roster.profiles).reason === 'conflict', 'duplicate name (case-insensitive) rejected');
-  check(card.validateProfileName('极简角色委派', roster.profiles, 'dsh-omo-slim').valid === true, 'same profile renaming to its own name is allowed');
+  check(card.validateProfileName('gpt series', roster.profiles).reason === 'conflict', 'duplicate name (case-insensitive) rejected');
+  check(card.validateProfileName('OMO Slim', roster.profiles, 'dsh-omo-slim').valid === true, 'same profile renaming to its own name is allowed');
 
   const BASE = {
     preset: 'p',
@@ -563,7 +563,7 @@ console.log('\n[profile RPC adapter]');
 console.log('\n[ProfileSelect sentinel]');
 {
   const element = card.ProfileSelect({
-    profiles: [{ id: 'dsh-omo-slim', displayName: '极简角色委派', isDefaultForNewSessions: true, kind: 'bundled' }],
+    profiles: [{ id: 'dsh-omo-slim', displayName: 'OMO Slim', isDefaultForNewSessions: true, kind: 'bundled' }],
     selectedId: 'dsh-omo-slim',
     onChange: () => {},
     disabled: false,
@@ -573,7 +573,7 @@ console.log('\n[ProfileSelect sentinel]');
   const values = options.map((child) => child?.props?.value).filter(Boolean);
   check(values.join(',') === 'dsh-omo-slim,__sep__,__new__',
     `dropdown always carries the new-config sentinel after a separator (${values.join(',')})`);
-  check(options[0]?.children?.[0] === '极简角色委派 · newSessionDefault', 'default-for-new-sessions marker rendered on the bundled option');
+  check(options[0]?.children?.[0] === 'OMO Slim · newSessionDefault', 'default-for-new-sessions marker rendered on the bundled option');
   check(options[1]?.props?.disabled === true, 'separator option is disabled (visual divider)');
   check(options[2]?.children?.[0] === '+ newProfile（newProfileHint）' && element.props.value === 'dsh-omo-slim', 'sentinel label carries the editable hint; select shows the current profile');
   check(element.props.style.background === 'var(--dsw-alias-bg-layer-3)',
@@ -893,7 +893,7 @@ console.log('\n[advanced layout]');
     'the textarea overrides the single-line height and the content-box width');
   check(source.includes("t(roleId === COUNCIL_ROLE_ID ? 'councilPrompt' : 'personaAppend')"),
     'the synthesizer names its prompt as a synthesis prompt, not a seat prompt');
-  check(source.includes("councilPrompt: '合成提示词（追加）'") && source.includes("councilPrompt: 'Synthesis prompt (appended)'"),
+  check(source.includes("councilPrompt: 'Дополнение к подсказке синтезатора'") && source.includes("councilPrompt: 'Synthesis prompt (appended)'"),
     'the synthesis prompt is localized in both languages');
   check(source.includes("React.createElement(Field, { label: t('displayName'), grow: false }"),
     'the new-profile dialog uses the same non-growing field');
@@ -999,7 +999,7 @@ console.log('\n[per-role MCP settings]');
   const advBlock = advAt < 0 ? '' : source.slice(advAt, advAt + 900);
   check(advBlock.includes('COUNCIL_ROLE_IDS.includes(roleId)') && advBlock.includes('? null'),
     'council rows render no MCP control');
-  check(source.includes("mcps: 'MCP 工具'") && source.includes("mcps: 'MCP servers'"),
+  check(source.includes("mcps: 'MCP-серверы'") && source.includes("mcps: 'MCP servers'"),
     'the MCP label is localized in both languages');
 }
 
@@ -1019,7 +1019,7 @@ console.log('\n[orchestrator section]');
     'the orchestrator route is read-only (the composer model picker owns the live session route)');
   check(source.includes('const orchestratorSection = React.createElement(OrchestratorSection'),
     'the section is mounted above the role rows');
-  check(source.includes("orchestratorModelHostDefault: '宿主部署默认模型（不一定是当前会话模型）'")
+  check(source.includes("orchestratorModelHostDefault: 'Модель по умолчанию на хосте")
     && source.includes("orchestratorModelHostDefault: 'Host deployment default (may differ from this session)'"),
     'the host-default label is localized in both languages');
 }

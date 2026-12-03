@@ -27,7 +27,7 @@ export const COUNCIL_TOOL_NAME = 'subagent_council';
  * multilingual keywords. The preset keeps it so a future trigger hook and the
  * card's wording can share one source instead of drifting apart.
  */
-export const COUNCIL_TRIGGER_PATTERN = /\b(?:councillors?|councils?|consensus|second opinions?|roundtable|multiple opinions|multiple models|several models|multi-model|multi-?agents?|multiagent|panels?|deliberat\w*|diverse perspectives|sounding board)\b|议会|議會|評議会|協議会|顾问团|顧問團|圆桌|圓桌|円卓|共识|共識|合意|第二意见|第二意見|セカンドオピニオン|多方意见|多模型|多个模型|多個模型|几个模型|幾個模型|别的模型|別的模型|其他模型|多代理|多智能体|マルチエージェント|複数のモデル|평의회|위원회|원탁|합의|세컨드 오피니언|여러 모델|멀티에이전트|شورا|انجمن|میزگرد|اجماع|نظر دوم|چند مدل|چندعامله/i;
+export const COUNCIL_TRIGGER_PATTERN = /\b(?:councillors?|councils?|consensus|second opinions?|roundtable|multiple opinions|multiple models|several models|multi-model|multi-?agents?|multiagent|panels?|deliberat\w*|diverse perspectives|sounding board)\b|\u8bae\u4f1a|\u8b70\u6703|\u8a55\u8b70\u4f1a|\u5354\u8b70\u4f1a|\u987e\u95ee\u56e2|\u9867\u554f\u5718|\u5706\u684c|\u5713\u684c|\u5186\u5353|\u5171\u8bc6|\u5171\u8b58|\u5408\u610f|\u7b2c\u4e8c\u610f\u89c1|\u7b2c\u4e8c\u610f\u898b|セカンドオピニオン|\u591a\u65b9\u610f\u89c1|\u591a\u6a21\u578b|\u591a\u4e2a\u6a21\u578b|\u591a\u500b\u6a21\u578b|\u51e0\u4e2a\u6a21\u578b|\u5e7e\u500b\u6a21\u578b|\u522b\u7684\u6a21\u578b|\u5225\u7684\u6a21\u578b|\u5176\u4ed6\u6a21\u578b|\u591a\u4ee3\u7406|\u591a\u667a\u80fd\u4f53|マルチエージェント|\u8907\u6570のモデル|평의회|위원회|원탁|합의|세컨드 오피니언|여러 모델|멀티에이전트|شورا|انجمن|میزگرد|اجماع|نظر دوم|چند مدل|چندعامله/i;
 
 /** Whether a message's text asks for a council. */
 export function matchesCouncilTrigger(text) {
@@ -44,7 +44,7 @@ export function councilModeText(seats) {
 Enabled council seats: ${list}
 The council has a synthesis-only agent: ${COUNCIL_TOOL_NAME}
 
-Use this procedure ONLY when the user explicitly asks for a council, a multi-model review, or multiple independent opinions (e.g. "用 council", "议会", "多模型评审", "让几个模型分别看"). Do not use it for ordinary questions, single-fact lookups, or when the user says not to use it. When the user names specific seats, dispatch only those.
+Use this procedure ONLY when the user explicitly asks for a council, a multi-model review, or multiple independent opinions (e.g. "use the council", "multi-model review", "have several models look at it"). Do not use it for ordinary questions, single-fact lookups, or when the user says not to use it. When the user names specific seats, dispatch only those.
 
 Procedure:
 1. For codebase questions, let the councillors read the code themselves. Do not dispatch separate exploration lanes first unless the material is external (PR, URL, issue, external docs) or otherwise unavailable to the seats; in that case fetch and summarize it yourself and put it in their prompts. Councillors are read-only over the codebase and have no network access.

@@ -1,5 +1,5 @@
 {
-  "preset": "my-dsh-normal",
+  "preset": "omo-slim",
   "mcpServers": {
     "context7": {
       "transport": "streamable-http",
@@ -11,10 +11,30 @@
     }
   },
   "presets": {
-    "my-dsh-normal": {
+    "omo-slim": {
       "orchestrator": {
         "effort": "max",
-        "mcps": []
+        "mcps": [
+          "*",
+          "!context7"
+        ]
+      },
+      "explorer": {
+        "enabled": true,
+        "deny": [
+          "edit",
+          "write",
+          "skill",
+          "job_kill",
+          "job_list",
+          "job_output",
+          "todo_write",
+          "ask_user_question"
+        ],
+        "mcps": [
+          "context7",
+          "gh_grep"
+        ]
       },
       "oracle": {
         "enabled": true,
@@ -53,37 +73,6 @@
           "ask_user_question"
         ],
         "mcps": []
-      },
-      "explorer": {
-        "enabled": true,
-        "deny": [
-          "edit",
-          "write",
-          "skill",
-          "job_kill",
-          "job_list",
-          "job_output",
-          "todo_write",
-          "ask_user_question"
-        ],
-        "mcps": []
-      },
-      "librarian": {
-        "enabled": true,
-        "deny": [
-          "edit",
-          "write",
-          "skill",
-          "job_kill",
-          "job_list",
-          "job_output",
-          "todo_write",
-          "ask_user_question"
-        ],
-        "mcps": [
-          "context7",
-          "gh_grep"
-        ]
       },
       "observer": {
         "enabled": false,

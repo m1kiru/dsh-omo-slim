@@ -210,10 +210,13 @@ async function requestConfig(ctx, payload, resolved) {
     return Object.keys(patch).length === 0 ? undefined : { ...resolved, ...patch };
   }
 
-  // A role without its own route follows the delegating session. The parent's
-  // header is the route this child would inherit if it were created now; the
-  // spawn options are only the mount-time snapshot of the same source.
-  const following = !(text(configured.provider) && text(configured.model));
+  // A role without its own route follows the delegating session. The compiled
+  // row marks that explicitly (`definition.inheritModelFrom === 'session'`), and
+  // a row without a provider/model pair is the same fact. The parent's header is
+  // the route this child would inherit if it were created now; the spawn options
+  // are only the mount-time snapshot of the same source.
+  const following = configured.definition?.inheritModelFrom === 'session'
+    || !(text(configured.provider) && text(configured.model));
   // Read the session route for BOTH cases: a pinned role still needs it to
   // tell the session's output cap apart from a cap that belongs to this model.
   const parent = parentRoute(ctx, payload.agent);

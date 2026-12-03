@@ -23,7 +23,7 @@
 
 import { hostImport } from './bridge.js';
 import { loadConfig, bindProfileContext } from './config.js';
-import { ROLE_PERSONAS } from './preset.js';
+import { PERSONAS } from './personas.js';
 import {
   ROLE_TABLE, composeRolePersona, effectiveRoleFilter, fitFilterToKnown, isSubagent, roleIdForAgent,
 } from './roles.js';
@@ -66,7 +66,7 @@ export async function composeChild(agent, ctx, scopeOf) {
   // an unconstrained child: skipping here was a fail-open permission hole.
   applied.add(agent);
 
-  const section = composeRolePersona(roleId, ROLE_PERSONAS[roleId], roleConfig.personaAppend, undefined);
+  const section = composeRolePersona(roleId, roleConfig.persona ?? PERSONAS[roleId], roleConfig.personaAppend, undefined);
   try {
     agent.ctx.systemPrompt.section({
       name: 'deployment:persona-prefix',
@@ -82,7 +82,7 @@ export async function composeChild(agent, ctx, scopeOf) {
     ctx.logger?.warn?.('dsh-omo-slim: role "%s": persona section failed: %s', roleId, String(error?.message ?? error));
   }
 
-  const filter = roleFilter(roleId, roleConfig);
+  const filter = roleFilter(roleId, roleConfig, roleConfig.definition);
   if (filter === undefined) return 'ok';
   const tools = agent.ctx.get?.('tools') ?? agent.ctx.tools;
   const known = tools?.view?.(scopeOf(agent.ctx))?.restrictableNames;

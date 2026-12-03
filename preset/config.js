@@ -1,31 +1,36 @@
-// preset/config.js — the preset's user configuration.
+// preset/config.js — the preset's user configuration, resolved through engine/.
 //
 // Channels, in descending priority:
-//   1. $OH_MY_DSH_SLIM_CONFIG                      (explicit file, tests/CI)
-//   2. profile.json beside the mounted preset copy  (per-profile snapshot)
-//   3. $DSH_HOME/oh-my-dsh-slim.json                (the documented user file)
-//   4. defaults.json bundled with the preset
+//   1. $OH_MY_DSH_SLIM_CONFIG                        (explicit file, tests/CI)
+//   2. named profile                                 (omdsProfiles.read)
+//   3. native settings                               (configEditor ns)
+//   4. $DSH_HOME/oh-my-dsh-slim.json                  (the documented user file)
+//   5. defaults.json bundled with the preset
 //
-// DSH 0.2.0 removed the 0.1.x host settings namespace API (dsh-settings now
-// renders plugin-declared `.volatile()` fields through the profile's Cordis
-// patch), so the file channel is the user-facing one. Every channel shares one
-// shape and one merge: user values win key by key, arrays replace whole.
+// The preset document keeps the 0.1.x shape (`presets.<name>` holds flat role
+// objects) because the settings card and the profile registry write it. This
+// module is the adapter: it folds the bundled defaults and the winning user
+// document into the engine's `{presets: {<name>: {agents}}}` shape, runs
+// engine/index.js, and compiles the result into Cordis rows. `loadConfig()`
+// returns both the compiled rows and a role map in the vocabulary the other
+// preset rows already consume, so mounting stays declarative.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readHostConfig } from '../lib/config-settings.js';
+import { compilePatch, resolveConfig as resolveEngineConfig, validateConfig as validateEngineConfig, parseJsonc } from '../engine/index.js';
+import { PERSONAS } from './personas.js';
 import {
-  COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, UPSTREAM_ROLE_IDS,
+  COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, ROSTER,
   isCouncilRoleId,
 } from './role-ids.js';
 
-export { COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, UPSTREAM_ROLE_IDS, isCouncilRoleId };
+export { COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, ROSTER, isCouncilRoleId };
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const USER_CONFIG_NAME = 'oh-my-dsh-slim.json';
 const PROFILE_SNAPSHOT_NAME = 'profile.json';
-const PROFILE_DIR_TEST_ENV = 'OH_MY_DSH_SLIM_PROFILE_DIR';
 
 /** The documentation namespace name, kept for 0.1.x compatibility. */
 export const SETTINGS_NS = 'dsh-omo-slim';
@@ -48,60 +53,28 @@ export function isEffortToken(value) {
 // `temperature` is a role trait (the personas assume it). `maxTokens` is
 // deliberately absent: an output cap is a property of the model, not of the
 // role, and a role-specific default silently broke whenever the session or a
-// pinned model had a smaller limit. Roles inherit the session's cap, and a
-// pinned route uses the target model's own default unless the user sets one.
+// pinned model had a smaller limit.
 const RUNTIME_DEFAULTS = {
+  orchestrator: { temperature: 0.1 },
   oracle: { temperature: 0.1 },
   designer: { temperature: 0.7 },
   fixer: { temperature: 0.2 },
   explorer: { temperature: 0.1 },
-  librarian: { temperature: 0.1 },
   observer: { temperature: 0.1 },
+  councillor: { temperature: 0.1 },
   'councillor-alpha': { temperature: 0.1 },
   'councillor-beta': { temperature: 0.1 },
   'councillor-gamma': { temperature: 0.1 },
   council: { temperature: 0.1 },
 };
 
-const TOOL_NAMES = new Set([
-  'read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh',
-  'web_search', 'web_fetch', 'skill', 'job_kill', 'job_list', 'job_output',
-  'todo_write', 'ask_user_question', 'present',
-]);
+/** MCP server name pattern accepted by role-mcp.js. */
+const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
-// Roles force-disabled in this preset version. observer stays closed until the
-// harness can forward message attachments into delegated subagent contexts:
-// pasted images are gated on the MAIN model's vision capability at send time,
-// so a pasted image can neither reach a non-vision main model nor be handed to
-// observer (delegation prompts are text-only).
-const FORCE_DISABLED_ROLES = new Set(['observer']);
-
-/** Half-route notices already reported. loadConfig() runs for every delegated
- * request, so a malformed route must be reported once, not once per turn. */
-const halfRouteWarnings = new Set();
-
-/**
- * Report a role that configures only one half of a model route. The half is
- * dropped (the role inherits the session model), which leaves this notice and
- * the settings card as the only visible traces.
- * @param roleId - the role whose route is incomplete.
- * @param hasProvider - true when the surviving half is the provider id.
- */
-function warnHalfRoute(roleId, hasProvider) {
-  if (halfRouteWarnings.has(roleId)) return;
-  halfRouteWarnings.add(roleId);
-  process.stderr.write(
-    'dsh-omo-slim: role "' + roleId + '" configures only ' + (hasProvider ? 'provider' : 'model') +
-    '; a model route needs both halves — inheriting the session model instead' + String.fromCharCode(10),
-  );
-}
-
-let cachedDefaults;
 const profileContexts = new WeakMap();
 export function bindProfileContext(ctx, profileId) {
   if (profileId !== undefined) profileContexts.set(ctx, profileId);
 }
-
 
 function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -123,27 +96,11 @@ function readJson(path) {
   }
 }
 
+let cachedDefaults;
 function readDefaults() {
   // defaults.json ships beside this module (preset/), not at the package root.
   cachedDefaults ??= readJson(join(ROOT, 'defaults.json'));
   return cachedDefaults;
-}
-
-/**
- * The directory whose profile.json (when present) is this copy's snapshot.
- * Production resolves to the mounted preset directory; the test channel
- * overrides it so tests never write into the workspace root.
- */
-function profileSnapshotDir() {
-  const override = process.env[PROFILE_DIR_TEST_ENV];
-  return override !== undefined && override.trim() !== '' ? override : ROOT;
-}
-
-function readProfileSnapshot() {
-  const dir = profileSnapshotDir();
-  const path = join(dir, PROFILE_SNAPSHOT_NAME);
-  if (!existsSync(path)) return undefined;
-  return readJson(path);
 }
 
 function userConfigPath() {
@@ -152,67 +109,146 @@ function userConfigPath() {
   return undefined;
 }
 
-/**
- * Select the role overrides from one user document. Both document shapes are
- * accepted: role overrides under `presets[<name>]` (the 0.1.x layout) and the
- * compact `roles` map (the profile-snapshot layout). Compact keys win.
- */
-function selectUserRoles(defaults, user) {
-  const presetName = user.preset ?? defaults.preset;
-  if (user.preset !== undefined && defaults.presets?.[presetName] === undefined && user.presets?.[presetName] === undefined) {
-    throw new Error('dsh-omo-slim: unknown preset "' + presetName + '"');
-  }
-  // Upstream compact entries replace legacy entries as a whole; only the
-  // selected user entry then merges with the bundled role defaults.
-  const roles = { ...(user.presets?.[presetName] ?? {}), ...(user.roles ?? {}) };
-  if (roles.orchestrator === undefined && user.orchestrator !== undefined) roles.orchestrator = user.orchestrator;
-  return { presetName, ...roles };
+function readProfileSnapshot() {
+  const path = join(ROOT, PROFILE_SNAPSHOT_NAME);
+  if (!existsSync(path)) return undefined;
+  return readJson(path);
 }
 
-function mergeRole(roleId, base, override, advanced) {
-  const deny = [...new Set([
-    ...(base?.deny ?? []),
-    ...(override?.deny ?? []),
-    ...(advanced?.deny ?? []),
-  ])];
-  const merged = {
-    ...RUNTIME_DEFAULTS[roleId],
-    ...base,
-    ...(override ?? {}),
-    ...(advanced ?? {}),
-    ...(override?.mcps === undefined && advanced?.mcps === undefined ? { mcps: [...(base?.mcps ?? [])] } : {}),
-    ...(deny.length > 0 ? { deny } : {}),
+/**
+ * The winning user document and where it came from. `doc` is `{}` when only
+ * the bundled defaults apply.
+ * @returns {{doc: Record<string, unknown>, source: string, profileId?: string}}
+ */
+function collectDocument(ctx) {
+  const envPath = process.env.OH_MY_DSH_SLIM_CONFIG;
+  if (envPath !== undefined) {
+    return { doc: existsSync(envPath) ? readJson(envPath) : {}, source: envPath };
+  }
+  const namedId = ctx && profileContexts.get(ctx);
+  if (namedId !== undefined) {
+    const named = typeof ctx?.get === 'function' ? ctx.get('omdsProfiles')?.read(namedId) : undefined;
+    if (named === undefined) throw new Error('dsh-omo-slim: named profile unavailable: ' + namedId);
+    return { doc: named, source: 'named profile: ' + namedId, profileId: namedId };
+  }
+  const native = readHostConfig(ctx);
+  if (native !== undefined) return { doc: native, source: 'DSH plugin settings: ' + SETTINGS_NS };
+  const path = userConfigPath();
+  const snapshot = path === undefined ? readProfileSnapshot() : undefined;
+  if (snapshot !== undefined) return { doc: snapshot, source: 'profile snapshot: ' + join(ROOT, PROFILE_SNAPSHOT_NAME) };
+  if (path !== undefined && existsSync(path)) return { doc: readJson(path), source: path };
+  return { doc: {}, source: path ?? 'bundled defaults.json' };
+}
+
+/** Flat role map of the selected preset from one document. */
+function presetRoles(doc, presetName) {
+  const selected = doc.presets?.[presetName];
+  const nested = selected?.agents;
+  const layered = {
+    ...(selected && typeof selected === 'object' && !Array.isArray(selected)
+      ? Object.fromEntries(Object.entries(selected).filter(([key]) => !['agents', 'extends', 'marketplace', 'description'].includes(key)))
+      : {}),
+    ...(nested && typeof nested === 'object' && !Array.isArray(nested) ? nested : {}),
+    ...(doc.roles ?? {}),
   };
-  // An empty tools list means the same as "not configured" (deny-only), but an
-  // allow list is exhaustive once present — DSH's tools.restrict() rejects
-  // everything outside it, so an accidental [] must not become "allow nothing".
-  if (Array.isArray(merged.tools) && merged.tools.length === 0) delete merged.tools;
-  // A model route is provider AND model, or neither (issue #11). Half a route
-  // cannot describe a reachable target: the runtime would either pair one
-  // provider's id with another provider's model or ignore the value silently.
-  // Drop it here so role rows, the request router and the settings card all
-  // read the same effective document — the role then follows the session model.
-  const routeProvider = typeof merged.provider === 'string' && merged.provider !== '';
-  const routeModel = typeof merged.model === 'string' && merged.model !== '';
-  if (routeProvider !== routeModel) warnHalfRoute(roleId, routeProvider);
-  if (!routeProvider || !routeModel) {
-    delete merged.provider;
-    delete merged.model;
+  if (layered.orchestrator === undefined && doc.orchestrator !== undefined) layered.orchestrator = doc.orchestrator;
+  return layered;
+}
+
+function mergeEntry(base, override) {
+  if (base === undefined) return clone(override) ?? {};
+  if (override === undefined) return clone(base);
+  return { ...clone(base), ...clone(override) };
+}
+
+/**
+ * Fold the bundled defaults and the winning document into the engine's shape.
+ * Arrays replace whole, like the engine's own merge.
+ */
+function toEngineConfig(defaults, user) {
+  const presetName = typeof user.preset === 'string' && user.preset.length > 0
+    ? user.preset
+    : typeof defaults.preset === 'string' && defaults.preset.length > 0
+      ? defaults.preset
+      : 'omo-slim';
+  const defaultRoles = presetRoles(defaults, presetName);
+  const userRoles = presetRoles(user, presetName);
+  // Seat selection and the synthesizer are derived: a bundled `enabled: false`
+  // is a display default, not a user decision, so it must not beat
+  // council.seats / seat overrides. Only an explicit user entry keeps it.
+  const derivedRoles = new Set([...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID]);
+
+  /** @type {Record<string, Record<string, unknown>>} */
+  const agents = {};
+  for (const roleId of ROSTER) {
+    const base = mergeEntry(RUNTIME_DEFAULTS[roleId], defaultRoles[roleId]);
+    const entry = mergeEntry(base, userRoles[roleId]);
+    if (derivedRoles.has(roleId) && userRoles[roleId]?.enabled === undefined) delete entry.enabled;
+    if (Object.keys(entry).length === 0) continue;
+    agents[roleId] = toAgent(entry);
   }
-  if (merged.enabled === undefined) merged.enabled = true;
-  if (FORCE_DISABLED_ROLES.has(roleId)) {
-    if (merged.enabled === true) {
-      process.stderr.write(
-        'dsh-omo-slim: role "' + roleId + '" is force-disabled in this preset version (message attachments cannot be forwarded to subagents yet); ignoring enabled:true' + String.fromCharCode(10),
-      );
+  // A single councillor entry is the upstream shape; seats inherit it unless
+  // the document configures a seat directly.
+  const councillor = agents.councillor;
+  if (councillor !== undefined) {
+    for (const seatRoleId of COUNCILLOR_ROLE_IDS) {
+      const seatEntry = userRoles[seatRoleId] ?? defaultRoles[seatRoleId];
+      agents[seatRoleId] = seatEntry === undefined
+        ? clone(councillor)
+        : toAgent(mergeEntry(mergeEntry(RUNTIME_DEFAULTS[seatRoleId], councillor), seatEntry));
     }
-    merged.enabled = false;
   }
-  return merged;
+
+  /** @type {Record<string, unknown>} */
+  const council = {};
+  const userCouncil = user.council ?? defaults.council ?? {};
+  const seatInputs = COUNCILLOR_ROLE_IDS
+    .filter((roleId) => userRoles[roleId]?.enabled === true)
+    .map((roleId) => ({ id: roleId.replace(/^councillor-/, '') }));
+  if (Array.isArray(userCouncil.seats)) {
+    council.seats = clone(userCouncil.seats);
+  } else if (seatInputs.length > 0) {
+    council.seats = seatInputs;
+  }
+
+  const disabledAgents = Array.isArray(user.disabled_agents)
+    ? user.disabled_agents.filter((entry) => typeof entry === 'string')
+    : [];
+
+  const mcpServers = { ...(defaults.mcpServers ?? {}), ...(user.mcpServers ?? {}) };
+  for (const [name, server] of Object.entries(mcpServers)) validateServer(name, server);
+
+  return {
+    preset: presetName,
+    presets: { [presetName]: { agents } },
+    mcpServers: clone(mcpServers),
+    ...(Object.keys(council).length > 0 ? { council } : {}),
+    ...(disabledAgents.length > 0 ? { disabled_agents: disabledAgents } : {}),
+  };
+}
+
+/** Convert one flat role entry into the engine's agent vocabulary. */
+function toAgent(entry) {
+  const agent = { ...entry };
+  if (typeof agent.provider === 'string' && typeof agent.model === 'string') {
+    agent.model = `${agent.provider}/${agent.model}`;
+  }
+  delete agent.provider;
+  return agent;
+}
+
+/** Engine validation reused by the settings form. */
+function assertValidConfig(config) {
+  const validation = validateEngineConfig(config);
+  if (!validation.valid) {
+    const detail = validation.errors.map((issue) => `${issue.path || '<root>'}: ${issue.message}`).join('; ');
+    throw new Error('dsh-omo-slim: invalid configuration: ' + detail);
+  }
+  return validation;
 }
 
 function validateServer(name, server) {
-  if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) throw new Error('dsh-omo-slim: invalid MCP server name "' + name + '"');
+  if (!SERVER_NAME_PATTERN.test(name)) throw new Error('dsh-omo-slim: invalid MCP server name "' + name + '"');
   if (!server || typeof server !== 'object' || !['stdio', 'streamable-http'].includes(server.transport)) {
     throw new Error('dsh-omo-slim: MCP server "' + name + '" must declare transport stdio or streamable-http');
   }
@@ -224,51 +260,135 @@ function validateServer(name, server) {
   }
 }
 
-function validateRole(roleId, role, servers) {
-  if (!role || typeof role !== 'object') throw new Error('dsh-omo-slim: role "' + roleId + '" must be an object');
-  if (role.enabled !== undefined && typeof role.enabled !== 'boolean') throw new Error('dsh-omo-slim: ' + roleId + '.enabled must be a boolean');
-  if (role.provider !== undefined && typeof role.provider !== 'string') throw new Error('dsh-omo-slim: ' + roleId + '.provider must be a string');
-  if (role.model !== undefined && typeof role.model !== 'string') throw new Error('dsh-omo-slim: ' + roleId + '.model must be a string');
-  if (role.effort !== undefined && !isEffortToken(role.effort)) throw new Error('dsh-omo-slim: ' + roleId + '.effort must be a short token of letters, digits, "-" or "_"');
-  if (role.temperature !== undefined && (typeof role.temperature !== 'number' || role.temperature < 0 || role.temperature > 2)) {
-    throw new Error('dsh-omo-slim: ' + roleId + '.temperature must be between 0 and 2');
+/** Run the engine pipeline and compile rows for one engine document. */
+function compileDocument(engineConfig, options = {}) {
+  const resolved = resolveEngineConfig(engineConfig);
+  if (!resolved.valid) {
+    const detail = resolved.errors.map((issue) => `${issue.path || '<root>'}: ${issue.message}`).join('; ');
+    throw new Error('dsh-omo-slim: invalid configuration: ' + detail);
   }
-  if (role.maxTokens !== undefined && (!Number.isSafeInteger(role.maxTokens) || role.maxTokens < 1)) {
-    throw new Error('dsh-omo-slim: ' + roleId + '.maxTokens must be a positive integer');
+  const rows = compilePatch(resolved.resolvedConfig, {
+    effectiveAgents: resolved.effectiveAgents,
+    personas: PERSONAS,
+    presetId: 'omo-slim',
+    presetName: 'OMO Slim',
+    rolePluginName: options.rolePluginName,
+    modelMaxTokens: options.modelMaxTokens,
+  });
+  return {
+    config: resolved.resolvedConfig,
+    effectiveAgents: resolved.effectiveAgents,
+    warnings: [...resolved.warnings, ...rows.warnings],
+    rows: [...rows],
+    definition: rows.definition,
+    personas: rows.personas,
+  };
+}
+
+/** The role map in the vocabulary the other preset rows consume. */
+function rolesFromRows(rows) {
+  /** @type {Record<string, Record<string, unknown>>} */
+  const roles = {};
+  /** @type {Record<string, Record<string, unknown>>} */
+  const seats = {};
+  for (const row of rows) {
+    const cfg = row.config ?? {};
+    const [provider, ...modelParts] = typeof cfg.model === 'string' ? cfg.model.split('/') : [];
+    const model = modelParts.join('/');
+    const role = {
+      enabled: row.disabled !== true,
+      ...(provider ? { provider } : {}),
+      ...(model ? { model } : {}),
+      ...(typeof cfg.variant === 'string' ? { variant: cfg.variant } : {}),
+      ...(typeof cfg.reasoningEffort === 'string' ? { effort: cfg.reasoningEffort } : {}),
+      ...(typeof cfg.temperature === 'number' ? { temperature: cfg.temperature } : {}),
+      ...(typeof cfg.maxTokens === 'number' ? { maxTokens: cfg.maxTokens } : {}),
+      ...(Array.isArray(cfg.tools) ? { tools: [...cfg.tools] } : {}),
+      ...(Array.isArray(cfg.deny) ? { deny: [...cfg.deny] } : {}),
+      ...(Array.isArray(cfg.mcps) ? { mcps: [...cfg.mcps] } : {}),
+      ...(Array.isArray(cfg.skills) ? { skills: [...cfg.skills] } : {}),
+      ...(typeof cfg.personaAppend === 'string' ? { personaAppend: cfg.personaAppend } : {}),
+      persona: typeof cfg.persona === 'string' ? cfg.persona : null,
+      definition: cfg.definition,
+    };
+    roles[row.id] = role;
+    if (COUNCILLOR_ROLE_IDS.includes(row.id)) seats[row.id] = role;
   }
-  if (role.tools !== undefined && (!Array.isArray(role.tools) || role.tools.some((name) => !TOOL_NAMES.has(name)))) {
-    throw new Error('dsh-omo-slim: ' + roleId + '.tools contains an unknown global tool');
+  // The engine compiles the `councillor` family into one row per seat. The
+  // adapter keeps those concrete keys (the seat tools and the council section
+  // read them) and adds the single roster-level `councillor` entry the eight
+  // roles are described by, with the seats it stands for.
+  const activeSeat = COUNCILLOR_ROLE_IDS.find((roleId) => seats[roleId] !== undefined);
+  if (activeSeat !== undefined) {
+    roles.councillor = {
+      ...seats[activeSeat],
+      enabled: COUNCILLOR_ROLE_IDS.some((roleId) => seats[roleId]?.enabled === true),
+      seats: { ...seats },
+    };
   }
-  if (role.deny !== undefined && (!Array.isArray(role.deny) || role.deny.some((name) => !TOOL_NAMES.has(name)))) {
-    throw new Error('dsh-omo-slim: ' + roleId + '.deny contains an unknown global tool');
-  }
-  if (role.mcps !== undefined && (!Array.isArray(role.mcps) || role.mcps.some((name) => typeof name !== 'string' || !servers[name]))) {
-    throw new Error('dsh-omo-slim: ' + roleId + '.mcps references an unknown MCP server');
-  }
-  // Council roles are read-only (seats) or tool-less (synthesizer). MCP tools
-  // are appended to the child assembly by role-mcp.js outside tools.restrict,
-  // so a configured mcps list would bypass that boundary entirely.
-  if (isCouncilRoleId(roleId) && Array.isArray(role.mcps) && role.mcps.length > 0) {
-    throw new Error('dsh-omo-slim: ' + roleId + '.mcps is not supported: council roles cannot mount MCP tools (they would bypass the read-only/synthesis-only restriction)');
-  }
-  if (role.personaAppend !== undefined && typeof role.personaAppend !== 'string') {
-    throw new Error('dsh-omo-slim: ' + roleId + '.personaAppend must be a string');
-  }
-  if (typeof role.personaAppend === 'string') {
-    if (role.personaAppend.length > 8000) {
-      throw new Error('dsh-omo-slim: ' + roleId + '.personaAppend must be at most 8000 characters');
-    }
-    // The role persona section renders with interpolate:false, so a variable
-    // would reach the child literally; reject it instead of surprising the
-    // author (and it can never abort a strict-interpolation host turn).
-    if (role.personaAppend.includes('{{')) {
-      throw new Error('dsh-omo-slim: ' + roleId + '.personaAppend must not contain {{...}}: role persona text is rendered literally');
-    }
-  }
+  return roles;
 }
 
 /**
- * The council seats enabled in a merged roles map, in seat order.
+ * Resolve a raw configuration document through the engine.
+ * @param {string|object} rawText JSONC text or an already-parsed document.
+ * @returns {{config: Record<string, unknown>, effectiveAgents: Record<string, Record<string, unknown>>, warnings: Array<{path: string, message: string}>}}
+ */
+export function resolveConfig(rawText) {
+  const parsed = typeof rawText === 'string' ? parseJsonc(rawText) : rawText;
+  const resolved = resolveEngineConfig(parsed);
+  return {
+    config: resolved.resolvedConfig,
+    effectiveAgents: resolved.effectiveAgents,
+    warnings: [...resolved.warnings],
+  };
+}
+
+/**
+ * Rows to mount for every profile. Council seats are forced active so the
+ * seat and synthesizer tools exist regardless of the profile's current seat
+ * selection; role-mcp and roles.js gate them at runtime from the live config.
+ * `disabled` flags are stripped for the same reason.
+ */
+export function mountRoleRows(options = {}) {
+  const defaults = readDefaults();
+  const engineConfig = toEngineConfig(defaults, { preset: 'omo-slim' });
+  engineConfig.council = {
+    seats: COUNCILLOR_ROLE_IDS.map((roleId) => ({ id: roleId.replace(/^councillor-/, '') })),
+  };
+  const compiled = compileDocument(engineConfig, options);
+  return compiled.rows
+    .filter((row) => row.id !== 'orchestrator')
+    .map(({ disabled, ...row }) => row);
+}
+
+/**
+ * Load and validate the effective configuration.
+ * @returns a frozen document: { source, preset, config, effectiveAgents,
+ *   warnings, servers, rows, roles, orchestrator }.
+ */
+export function loadConfig(ctx) {
+  const defaults = readDefaults();
+  const { doc, source, profileId } = collectDocument(ctx);
+  const engineConfig = toEngineConfig(defaults, doc);
+  const compiled = compileDocument(engineConfig);
+  const roles = rolesFromRows(compiled.rows);
+  return freeze({
+    source,
+    preset: engineConfig.preset,
+    profileId,
+    config: compiled.config,
+    effectiveAgents: compiled.effectiveAgents,
+    warnings: compiled.warnings,
+    servers: clone(compiled.config.mcpServers ?? {}),
+    rows: compiled.rows,
+    roles,
+    orchestrator: { ...(roles.orchestrator ?? {}) },
+  });
+}
+
+/**
+ * The council seats enabled in a role map, in seat order.
  * @param roles - the effective roles map (`loadConfig().roles`).
  */
 export function councilSeats(roles) {
@@ -279,100 +399,40 @@ export function councilSeats(roles) {
  * Whether the council is active: MIN_COUNCIL_SEATS seats are enabled. One seat
  * is an ordinary read-only delegation, not a council; the synthesizer mounts
  * only when this returns true.
- * @param roles - the effective roles map (`loadConfig().roles`).
  */
 export function councilActive(roles) {
   return councilSeats(roles).length >= MIN_COUNCIL_SEATS;
 }
 
-/**
- * Load and validate the effective configuration.
- * @returns a frozen document: { source, preset, servers, roles, orchestrator }.
- */
-export function loadConfig(ctx) {
-  const defaults = readDefaults();
-  const envPath = process.env.OH_MY_DSH_SLIM_CONFIG;
-  const namedId = ctx && profileContexts.get(ctx);
-  const named = envPath === undefined && namedId !== undefined ? ctx.get('omdsProfiles')?.read(namedId) : undefined;
-  if (envPath === undefined && namedId !== undefined && named === undefined) throw new Error('dsh-omo-slim: named profile unavailable: ' + namedId);
-  const snapshot = envPath === undefined ? (named ?? readProfileSnapshot()) : undefined;
-  const nativeSettings = envPath === undefined && snapshot === undefined ? readHostConfig(ctx) : undefined;
-  let user;
-  let source;
-  if (envPath !== undefined) {
-    user = existsSync(envPath) ? readJson(envPath) : {};
-    source = envPath;
-  } else if (snapshot !== undefined) {
-    user = snapshot;
-    source = namedId !== undefined ? 'named profile: ' + namedId : 'profile snapshot: ' + join(profileSnapshotDir(), PROFILE_SNAPSHOT_NAME);
-  } else if (nativeSettings !== undefined) {
-    user = nativeSettings;
-    source = 'DSH plugin settings: ' + SETTINGS_NS;
-  } else {
-    const path = userConfigPath();
-    user = path && existsSync(path) ? readJson(path) : {};
-    source = path ?? 'bundled defaults.json';
-  }
-  const userRoles = selectUserRoles(defaults, user);
-  const defaultPreset = defaults.presets?.[userRoles.presetName] ?? defaults.presets?.[defaults.preset];
-  const servers = { ...(defaults.mcpServers ?? {}), ...(user.mcpServers ?? {}) };
-  for (const [name, server] of Object.entries(servers)) validateServer(name, server);
-  const advancedRoles = user.advanced?.roles ?? {};
-  const roles = {};
-  for (const roleId of ROLE_IDS) {
-    roles[roleId] = mergeRole(roleId, defaultPreset?.[roleId], userRoles[roleId], advancedRoles[roleId]);
-    validateRole(roleId, roles[roleId], servers);
-  }
-  // The synthesizer has no user-facing switch: it is active exactly when at
-  // least MIN_COUNCIL_SEATS seats are. Derive AFTER the merge so every channel
-  // (card, named profile, JSON file) yields the same effective document.
-  roles[COUNCIL_ROLE_ID] = { ...roles[COUNCIL_ROLE_ID], enabled: councilActive(roles) };
-  return freeze({
-    source,
-    preset: user.preset ?? defaults.preset,
-    profileId: snapshot === undefined ? undefined : (namedId ?? basename(profileSnapshotDir())),
-    servers: clone(servers),
-    roles,
-    orchestrator: { ...(defaultPreset?.orchestrator ?? {}), ...(userRoles.orchestrator ?? {}) },
-  });
-}
-
-/** Validate one configuration document before it is written (used by tests). */
+/** Validate one configuration document before it is written (used by the card). */
 export function validateConfigDocument(doc) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new TypeError('profile config must be a JSON object');
   const defaults = readDefaults();
-  const servers = { ...(defaults.mcpServers ?? {}), ...(doc.mcpServers ?? {}) };
-  for (const [name, server] of Object.entries(servers)) validateServer(name, server);
-  const userRoles = selectUserRoles(defaults, doc);
-  for (const roleId of ROLE_IDS) {
-    validateRole(roleId, {
-      ...(defaults.presets?.[defaults.preset]?.[roleId] ?? {}),
-      ...(userRoles[roleId] ?? {}),
-      ...(doc.advanced?.roles?.[roleId] ?? {}),
-    }, servers);
-  }
+  const engineConfig = toEngineConfig(defaults, doc);
+  assertValidConfig(engineConfig);
 }
 
 export function resetConfigForTests() {
   cachedDefaults = undefined;
 }
 
-export { PROFILE_SNAPSHOT_NAME, RUNTIME_DEFAULTS, TOOL_NAMES };
+export { PROFILE_SNAPSHOT_NAME, RUNTIME_DEFAULTS };
 
 /**
- * The effective defaults for one role in the effective preset: the shipped
- * role entry merged with the runtime temperature/maxTokens floor and with any
- * user override. Row wrappers use it to fill what the configuration omitted.
+ * The effective defaults for one role: the compiled row that carries it.
  * @param roleId - one of ROLE_IDS.
- * @returns the merged role document, or undefined for an unknown role.
+ * @returns the compiled role document, or undefined for an unknown role.
  */
 export function roleDefaults(roleId) {
-  if (!ROLE_IDS.includes(roleId)) return undefined;
+  if (!ROSTER.includes(roleId)) return undefined;
   return loadConfig().roles[roleId];
 }
 
 /** One-line summary used by the seeder's startup notice. */
 export function describeConfig(config) {
-  const enabled = ROLE_IDS.filter((roleId) => config.roles[roleId]?.enabled !== false);
+  const enabled = ROSTER.filter((roleId) => {
+    const role = config.roles[roleId];
+    return role !== undefined && role.enabled !== false;
+  });
   return 'preset=' + config.preset + ' roles=' + enabled.join(',') + ' source=' + config.source;
 }

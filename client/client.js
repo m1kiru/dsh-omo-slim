@@ -44,7 +44,8 @@ window.__ModuleLoader__.load({
     // client-card.test.mjs compare it with package.json so a release bump
     // cannot silently leave the header stale.
     const VERSION = '0.1.0';
-    const UPSTREAM_ROLE_IDS = ['oracle', 'designer', 'fixer', 'explorer', 'librarian', 'observer'];
+    // R1d: orchestrator UI + per-role MCP settings.
+    const UPSTREAM_ROLE_IDS = ['explorer', 'oracle', 'designer', 'fixer', 'observer'];
     const COUNCILLOR_ROLE_IDS = ['councillor-alpha', 'councillor-beta', 'councillor-gamma'];
     // Council's synthesizer has no user-facing enable switch: it is active
     // exactly when at least two councillors are. Never persist its enabled bit.
@@ -330,7 +331,6 @@ window.__ModuleLoader__.load({
       roleDesigner: 'UI/UX 与视觉实现（可写）',
       roleFixer: '代码实现、修复与重构（可写）',
       roleExplorer: '代码库扫描与调研（只读）',
-      roleLibrarian: '外部文档检索（context7 / gh_grep）',
       roleObserver: '视觉分析（本版锁定）',
       roleCouncillorAlpha: '议会席位 α（只读评审）',
       roleCouncillorBeta: '议会席位 β（只读评审）',
@@ -431,7 +431,6 @@ window.__ModuleLoader__.load({
       roleDesigner: 'UI/UX and visual implementation (writable)',
       roleFixer: 'Code implementation, fixes, and refactoring (writable)',
       roleExplorer: 'Codebase scan and research (read-only)',
-      roleLibrarian: 'External docs (context7 / gh_grep)',
       roleObserver: 'Vision analysis (locked this release)',
       roleCouncillorAlpha: 'Council seat alpha (read-only review)',
       roleCouncillorBeta: 'Council seat beta (read-only review)',

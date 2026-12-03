@@ -88,6 +88,16 @@ test('validateConfig rejects a preset cycle shape and missing council presets', 
   assert.ok(failed.includes('acpAgents.helper.command'));
 });
 
+test('maxTokens is a positive integer agent override, not an unknown key', () => {
+  const valid = validateConfig({ agents: { oracle: { maxTokens: 4096 } } });
+  assert.equal(valid.valid, true);
+  assert.deepEqual(paths(valid.warnings), []);
+
+  const invalid = validateConfig({ agents: { oracle: { maxTokens: 0 } } });
+  assert.equal(invalid.valid, false);
+  assert.deepEqual(paths(invalid.errors), ['agents.oracle.maxTokens']);
+});
+
 test('unknown keys warn, they do not fail', () => {
   const result = validateConfig({ mystery: true, agents: { oracle: { wat: 1 } } });
   assert.equal(result.valid, true);

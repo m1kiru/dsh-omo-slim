@@ -16,10 +16,11 @@
 // preset rows already consume, so mounting stays declarative.
 
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readHostConfig } from '../lib/config-settings.js';
-import { compilePatch, resolveConfig as resolveEngineConfig, validateConfig as validateEngineConfig, parseJsonc } from '../engine/index.js';
+import { compilePatch, resolveConfig as resolveEngineConfig, resolvePromptPaths, validateConfig as validateEngineConfig, parseJsonc } from '../engine/index.js';
 import { PERSONAS } from './personas.js';
 import {
   COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, ROSTER, UPSTREAM_ROLE_IDS,
@@ -107,6 +108,86 @@ function userConfigPath() {
   if (process.env.OH_MY_DSH_SLIM_CONFIG) return process.env.OH_MY_DSH_SLIM_CONFIG;
   if (process.env.DSH_HOME) return join(process.env.DSH_HOME, USER_CONFIG_NAME);
   return undefined;
+}
+
+/** Maximum size of a prompt file; larger files are ignored with a warning. */
+export const PROMPT_FILE_MAX_BYTES = 64 * 1024;
+
+/**
+ * Where prompt files are looked up: the workspace-local directory first, then
+ * the user-level one under DSH_HOME (the omo-slim convention adapted to DSH).
+ * @param {string} [cwd]
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {string[]}
+ */
+export function promptCandidateDirs(cwd = process.cwd(), env = process.env) {
+  const dirs = [];
+  if (typeof cwd === 'string' && cwd.length > 0) dirs.push(join(cwd, '.opencode', 'oh-my-opencode-slim'));
+  const home = typeof env.DSH_HOME === 'string' && env.DSH_HOME.length > 0 ? env.DSH_HOME : join(homedir(), '.dsh');
+  dirs.push(join(home, 'oh-my-opencode-slim'));
+  return dirs;
+}
+
+/**
+ * Read one prompt file, or undefined when it is unreadable or too large. A
+ * missing or broken prompt must never fail the configuration, so every failure
+ * is a warning and the static persona stays in place.
+ * @param {string} path
+ * @param {string} roleId
+ * @param {'replace'|'append'} kind
+ * @param {(roleId: string, kind: string, path: string, reason: string) => void} [onProblem]
+ * @returns {string|undefined}
+ */
+function readPromptFile(path, roleId, kind, onProblem) {
+  try {
+    const bytes = readFileSync(path);
+    if (bytes.length > PROMPT_FILE_MAX_BYTES) {
+      onProblem?.(roleId, kind, path, 'exceeds ' + PROMPT_FILE_MAX_BYTES + ' bytes');
+      return undefined;
+    }
+    const text = bytes.toString('utf8').trim();
+    if (text.length === 0) {
+      onProblem?.(roleId, kind, path, 'is empty');
+      return undefined;
+    }
+    return text;
+  } catch (error) {
+    onProblem?.(roleId, kind, path, error?.message ?? String(error));
+    return undefined;
+  }
+}
+
+/**
+ * Compose the persona for every effective agent from prompt files, falling back
+ * to the static personas. A `replace` file wins over the static body; an
+ * `append` file is added after it.
+ * @param {Record<string, Record<string, unknown>>} effectiveAgents
+ * @param {string} presetName
+ * @param {string[]} candidateDirs
+ * @param {(warning: {path: string, message: string}) => void} [warn]
+ * @returns {{personas: Record<string, string>, loaded: string[]}}
+ */
+export function promptPersonas(effectiveAgents, presetName, candidateDirs, warn) {
+  const personas = { ...PERSONAS };
+  const loaded = [];
+  const onProblem = (roleId, kind, path, reason) => {
+    warn?.({ path: 'prompts.' + roleId + '.' + kind, message: 'prompt file ' + path + ' ' + reason + '; using the built-in persona' });
+  };
+  for (const agentId of Object.keys(effectiveAgents ?? {})) {
+    const paths = resolvePromptPaths(agentId, presetName, candidateDirs);
+    const replace = paths.replace === null ? undefined : readPromptFile(paths.replace, agentId, 'replace', onProblem);
+    const append = paths.append === null ? undefined : readPromptFile(paths.append, agentId, 'append', onProblem);
+    // A council seat has no persona of its own: compile.js builds it from the
+    // shared `councillor` body, so an append-only seat file must extend that
+    // body rather than replace it with the appended text alone.
+    const baseId = agentId.startsWith('councillor-') ? 'councillor' : agentId;
+    const parts = [replace ?? PERSONAS[baseId], append]
+      .filter((part) => typeof part === 'string' && part.length > 0);
+    if (parts.length === 0) continue;
+    personas[agentId] = parts.join('\n\n');
+    if (replace !== undefined || append !== undefined) loaded.push(agentId);
+  }
+  return { personas, loaded };
 }
 
 function profileSnapshotPath() {
@@ -383,6 +464,13 @@ function compileDocument(engineConfig, options = {}) {
   const compileConfig = activeSeatIds.length >= MIN_COUNCIL_SEATS
     ? { ...resolved.resolvedConfig, council: { seats: activeSeatIds.map((id) => ({ id })) } }
     : resolved.resolvedConfig;
+  const promptWarnings = [];
+  const { personas } = promptPersonas(
+    resolved.effectiveAgents,
+    engineConfig.preset,
+    options.promptDirs ?? promptCandidateDirs(),
+    (warning) => promptWarnings.push(warning),
+  );
   const rows = compilePatch(compileConfig, {
     effectiveAgents: {
       ...resolved.effectiveAgents,
@@ -390,7 +478,7 @@ function compileDocument(engineConfig, options = {}) {
         council: { ...(resolved.effectiveAgents.council ?? {}), enabled: true },
       } : {}),
     },
-    personas: PERSONAS,
+    personas,
     presetId: 'my-dsh-normal',
     presetName: 'OMO Slim',
     rolePluginName: options.rolePluginName,
@@ -399,7 +487,7 @@ function compileDocument(engineConfig, options = {}) {
   return {
     config: resolved.resolvedConfig,
     effectiveAgents: resolved.effectiveAgents,
-    warnings: [...resolved.warnings, ...rows.warnings],
+    warnings: [...resolved.warnings, ...promptWarnings, ...rows.warnings],
     rows: [...rows],
     definition: rows.definition,
     personas: rows.personas,

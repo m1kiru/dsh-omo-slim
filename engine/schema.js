@@ -10,6 +10,7 @@ const AGENT_OVERRIDE_KEYS = new Set([
   'model',
   'inheritModelFrom',
   'temperature',
+  'maxTokens',
   'variant',
   'skills',
   'skills_add',
@@ -347,6 +348,11 @@ function validateAgentOverride(value, p, fail, warn) {
       case 'inheritModelFrom':
         if (typeof field !== 'string' || !INHERIT_MODEL_FROM.includes(field)) {
           fail(fieldPath, `must be one of ${INHERIT_MODEL_FROM.map((x) => `"${x}"`).join(', ')}`);
+        }
+        break;
+      case 'maxTokens':
+        if (typeof field !== 'number' || !Number.isSafeInteger(field) || field < 1) {
+          fail(fieldPath, 'must be a positive safe integer');
         }
         break;
       case 'temperature':

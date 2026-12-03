@@ -922,6 +922,108 @@ console.log('\n[save fence freshness]');
     'a failed save resyncs the snapshot so a manual retry is not stuck');
 }
 
+// ------------------------------------------------- per-role MCP settings
+// A role's `mcps` list selects which of the document's MCP servers it mounts.
+// It lives on the preset layer (an override of the shipped list), council
+// roles cannot mount MCP tools at all, and the card edits it with one switch
+// per declared server.
+console.log('\n[per-role MCP settings]');
+{
+  check(source.includes("const PRESET_FIELDS = ['enabled', 'provider', 'model', 'effort', 'mcps'];"),
+    'mcps is a preset-layer field, so it inherits the base and plans set/unset');
+
+  const base = JSON.parse(JSON.stringify(BASE));
+  base.mcpServers = { context7: { transport: 'streamable-http', url: 'https://x' }, gh_grep: { transport: 'streamable-http', url: 'https://y' } };
+  base.presets.p.explorer = { ...base.presets.p.explorer, mcps: ['context7'] };
+
+  const draft = card.buildDraft(base, base.advanced, base);
+  check(Array.isArray(draft.roles.explorer.mcps) && draft.roles.explorer.mcps.join(',') === 'context7',
+    'the draft surfaces the effective MCP list');
+
+  const inherited = card.mergeProfileConfig(base, {});
+  check(inherited.mcpServers.context7 !== undefined && inherited.presets.p.explorer.mcps[0] === 'context7',
+    'custom profiles inherit the server catalog and role MCP defaults');
+
+  const noServers = JSON.parse(JSON.stringify(base));
+  noServers.mcpServers = {};
+  noServers.presets.p.explorer.mcps = ['removed-server'];
+  const staleMcpDraft = card.buildDraft(noServers, noServers.advanced, noServers);
+  check(staleMcpDraft.roles.explorer.mcps.length === 0,
+    'removed MCP server references are dropped from the draft instead of becoming invalid writes');
+  check(draft.roles.council.mcps.length === 0 && draft.roles['councillor-alpha'].mcps.length === 0,
+    'council roles draft as an empty MCP list (they cannot mount MCP tools)');
+
+  // An empty control reads as broken, so the field is omitted while the
+  // document declares no servers at all.
+  const emptySelect = source.slice(source.indexOf('function McpSelect('), source.indexOf('function McpSelect(') + 400);
+  check(emptySelect.includes('available.length === 0) return null'),
+    'the MCP field is omitted when no server is declared');
+
+  const picked = card.buildDraft(base, base.advanced, base);
+  picked.roles.explorer.mcps = ['context7', 'gh_grep'];
+  const setOps = card.planUserOps(base, {}, picked);
+  check(setOps.some((op) => op.op === 'set' && op.path.join('.') === 'presets.p.explorer.mcps'
+    && JSON.stringify(op.value) === JSON.stringify(['context7', 'gh_grep'])),
+    'picking MCP servers plans one set on the preset layer');
+
+  // Restoring the shipped list is an unset (inherit), not a stored copy.
+  const reset = card.buildDraft(base, base.advanced, base);
+  reset.roles.explorer.mcps = ['context7'];
+  const resetOps = card.planUserOps(base, { presets: { p: { explorer: { mcps: ['gh_grep'] } } } }, reset);
+  check(resetOps.some((op) => op.op === 'unset' && op.path.join('.') === 'presets.p.explorer.mcps'),
+    'a list equal to the base plans an unset of the stored override');
+
+  // A stale council list in an older document is cleared, never carried
+  // forward: preset/config.js rejects a non-empty council list wholesale.
+  const staleSeat = card.buildDraft(base, base.advanced, base);
+  const staleOps = card.planUserOps(base, {
+    presets: { p: { 'councillor-alpha': { mcps: ['context7'] }, council: { mcps: ['context7'] } } },
+  }, staleSeat);
+  check(staleOps.some((op) => op.op === 'unset' && op.path.join('.') === 'presets.p.councillor-alpha.mcps')
+    && staleOps.some((op) => op.op === 'unset' && op.path.join('.') === 'presets.p.council.mcps'),
+    'a stale council MCP list is unset instead of refusing the whole save');
+
+  const docDraft = card.buildDraft(base, base.advanced, base);
+  docDraft.roles.explorer.mcps = ['gh_grep'];
+  const doc = card.draftToConfig(docDraft, {}, base);
+  check(JSON.stringify(doc.presets.p.explorer.mcps) === JSON.stringify(['gh_grep']),
+    'a picked list serializes into the profile document');
+
+  check(source.includes('function McpSelect(') && source.includes("label: t('mcps'), hint: t('mcpsHint')"),
+    'the MCP selector is part of the card bundle');
+  const mcpBlock = source.slice(source.indexOf('function McpSelect('), source.indexOf('function McpSelect(') + 1400);
+  check(mcpBlock.includes('checked: selected.includes(name)') && mcpBlock.includes('selected.filter(')
+    && mcpBlock.includes('React.createElement(Switch'),
+    'MCP servers are toggled independently with accessible switches');
+  const advAt = source.indexOf('advOpen ? React.createElement');
+  const advBlock = advAt < 0 ? '' : source.slice(advAt, advAt + 900);
+  check(advBlock.includes('COUNCIL_ROLE_IDS.includes(roleId)') && advBlock.includes('? null'),
+    'council rows render no MCP control');
+  check(source.includes("mcps: 'MCP 工具'") && source.includes("mcps: 'MCP servers'"),
+    'the MCP label is localized in both languages');
+}
+
+// ------------------------------------------------------- orchestrator section
+// The orchestrator is the session's own model, not a delegation target. The
+// catalog exposes only the deployment default, so the card must distinguish a
+// profile pin, that default, and an inherited route — never call the default
+// the "current session model". Nothing here is editable.
+console.log('\n[orchestrator section]');
+{
+  check(source.includes('function OrchestratorSection('), 'the orchestrator section is part of the card bundle');
+  check(source.includes('default: hostDefault'), 'the model catalog default is captured for the orchestrator');
+  const block = source.slice(source.indexOf('function OrchestratorSection('), source.indexOf('function OrchestratorSection(') + 2200);
+  check(block.includes("'orchestratorModelHostDefault'") && block.includes("'orchestratorModelInherited'"),
+    'the section distinguishes the host deployment default from an inherited session route');
+  check(!block.includes('onChange'),
+    'the orchestrator route is read-only (the composer model picker owns the live session route)');
+  check(source.includes('const orchestratorSection = React.createElement(OrchestratorSection'),
+    'the section is mounted above the role rows');
+  check(source.includes("orchestratorModelHostDefault: '宿主部署默认模型（不一定是当前会话模型）'")
+    && source.includes("orchestratorModelHostDefault: 'Host deployment default (may differ from this session)'"),
+    'the host-default label is localized in both languages');
+}
+
 // --------------------------------------------------- advanced write types
 // The advanced inputs report strings; the namespace document requires positive
 // integers. Writing the raw draft rejected the whole document, so the card

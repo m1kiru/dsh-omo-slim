@@ -38,15 +38,6 @@ export const PROTECTED_ROLES = Object.freeze(['orchestrator', 'councillor']);
 export const DEFAULT_ROLE_PLUGIN = 'dsh-omo-slim/roles';
 
 /**
- * Historical fallback output cap. No longer applied by the compiler: a role cap
- * is only clamped to a limit the host disclosed for that exact route
- * (`opts.modelMaxTokens`), because an unlisted model's real limit is unknown and
- * an invented default silently truncated output. Kept exported for callers that
- * need the old reference value.
- */
-export const DEFAULT_MAX_TOKENS = 8192;
-
-/**
  * @typedef {{path: string, message: string}} CompileWarning
  * @typedef {{
  *   id: string,

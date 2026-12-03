@@ -44,7 +44,8 @@ window.__ModuleLoader__.load({
     // client-card.test.mjs compare it with package.json so a release bump
     // cannot silently leave the header stale.
     const VERSION = '0.1.0';
-    // R1d: orchestrator UI + per-role MCP settings.
+    // Delegation roster. The orchestrator is the session's own model (shown
+    // read-only above the rows); every listed id below mounts one role tool.
     const UPSTREAM_ROLE_IDS = ['explorer', 'oracle', 'designer', 'fixer', 'observer'];
     const COUNCILLOR_ROLE_IDS = ['councillor-alpha', 'councillor-beta', 'councillor-gamma'];
     // Council's synthesizer has no user-facing enable switch: it is active
@@ -201,7 +202,7 @@ window.__ModuleLoader__.load({
 
     // Fields the card manages on the preset layer (inherit-or-override vs the
     // base) and on the advanced layer (user-only; no shipped default).
-    const PRESET_FIELDS = ['enabled', 'provider', 'model', 'effort'];
+    const PRESET_FIELDS = ['enabled', 'provider', 'model', 'effort', 'mcps'];
     const ADVANCED_FIELDS = ['maxTokens', 'temperature'];
     // String-valued advanced fields (no numeric parsing, no shipped base).
     const ADVANCED_TEXT_FIELDS = ['personaAppend'];
@@ -286,6 +287,8 @@ window.__ModuleLoader__.load({
     const EMPTY_BASE = Object.freeze({});
     const EMPTY_EFFECTIVE = Object.freeze({});
     const EMPTY_USER = Object.freeze({});
+    const EMPTY_SERVERS = Object.freeze({});
+    const EMPTY_ROLE = Object.freeze({});
 
     function missingPrimitives(mod, required = REQUIRED_PRIMITIVES) {
       return required.filter((name) => mod[name] === undefined);
@@ -327,6 +330,11 @@ window.__ModuleLoader__.load({
       invalidMaxTokens: '需为正整数',
       invalidTemperature: '需在 0–2 之间',
       effortMismatch: '当前模型不支持思考强度「{effort}」：请在下拉中重新选择。',
+      orchestratorGroup: 'orchestrator 主模型',
+      orchestratorModelHostDefault: '宿主部署默认模型（不一定是当前会话模型）',
+      orchestratorModelInherited: '继承会话模型（当前模型请在对话输入框查看）',
+      mcps: 'MCP 工具',
+      mcpsHint: '该角色可挂载的 MCP 服务器，来自下方 mcpServers 定义。',
       roleOracle: '架构 / 攻坚 / 代码审查（只读）',
       roleDesigner: 'UI/UX 与视觉实现（可写）',
       roleFixer: '代码实现、修复与重构（可写）',
@@ -427,6 +435,11 @@ window.__ModuleLoader__.load({
       invalidMaxTokens: 'Must be a positive integer',
       invalidTemperature: 'Must be between 0 and 2',
       effortMismatch: 'This model does not support the reasoning effort "{effort}": pick another level from the list.',
+      orchestratorGroup: 'Orchestrator model',
+      orchestratorModelHostDefault: 'Host deployment default (may differ from this session)',
+      orchestratorModelInherited: 'Inherits the session model (check the composer picker)',
+      mcps: 'MCP servers',
+      mcpsHint: 'MCP servers available to this role, selected from the definitions below.',
       roleOracle: 'Architecture / hard problems / code review (read-only)',
       roleDesigner: 'UI/UX and visual implementation (writable)',
       roleFixer: 'Code implementation, fixes, and refactoring (writable)',
@@ -529,6 +542,10 @@ window.__ModuleLoader__.load({
     function buildDraft(value, advanced, base) {
       const presetName = value?.preset ?? base?.preset ?? 'my-dsh-slim-default';
       const basePreset = base?.presets?.[presetName] ?? {};
+      // Profile overlays are resolved against `base`, but the bundled profile's
+      // `value` may be the only place with declarations. Either source counts
+      // as declared; a name in neither is not selectable.
+      const declaredServers = value?.mcpServers ?? base?.mcpServers ?? {};
       const roles = {};
       for (const roleId of ROLE_IDS) {
         const presetRole = value?.presets?.[presetName]?.[roleId] ?? {};
@@ -550,6 +567,15 @@ window.__ModuleLoader__.load({
           maxTokens: adv.maxTokens,
           temperature: adv.temperature,
           personaAppend: adv.personaAppend,
+          // Council roles may not mount MCP tools (preset/config.js rejects a
+          // non-empty list), so their draft always holds []: a stale value in
+          // an older document is dropped on the next save instead of being
+          // carried forward and refusing the whole write.
+          mcps: COUNCIL_ROLE_IDS.includes(roleId)
+            ? []
+            : Array.isArray(presetRole.mcps ?? baseRole.mcps)
+              ? (presetRole.mcps ?? baseRole.mcps).filter((name) => Object.hasOwn(declaredServers, name))
+              : undefined,
         };
       }
       return { preset: presetName, roles };
@@ -1015,6 +1041,32 @@ window.__ModuleLoader__.load({
       border: `1px solid ${color.border}`, borderRadius: 8, padding: '0 8px', minWidth: 0, width: '100%',
     };
 
+    function McpSelect({ servers, value, disabled, onChange, t }) {
+      const available = Object.keys(servers ?? {}).sort();
+      // Nothing to choose from: an empty control reads as broken, so the row
+      // omits it entirely until the document declares a server.
+      if (available.length === 0) return null;
+      const selected = Array.isArray(value) ? value.filter((name) => available.includes(name)) : [];
+      // One switch per declared server, not a multi-select: a native <select
+      // multiple> needs ctrl/cmd-click and has no touch affordance.
+      return React.createElement(Field, { label: t('mcps'), hint: t('mcpsHint'), grow: false },
+        React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+          available.map((name) => React.createElement('div', {
+            key: name, style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 },
+          },
+          React.createElement(Switch, {
+            checked: selected.includes(name),
+            disabled,
+            label: t('mcps') + ': ' + name,
+            onChange: () => onChange(selected.includes(name)
+              ? selected.filter((entry) => entry !== name)
+              : [...selected, name]),
+          }),
+          React.createElement('span', {
+            style: { fontSize: 13, color: color.text, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' },
+          }, name)))));
+    }
+
     function ModelSelect({ groups, status, provider, model, onChange, disabled, t }) {
       // A route is BOTH halves or neither (issue #11). A provider without a
       // model cannot describe a reachable target, and filling the missing half
@@ -1083,7 +1135,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function RoleRow({ roleId, draft, groups, modelsStatus, advOpen, onAdvancedToggle, onChange, t, showSwitch = true, statusText }) {
+    function RoleRow({ roleId, draft, groups, modelsStatus, servers, writable, advOpen, onAdvancedToggle, onChange, t, showSwitch = true, statusText }) {
       const role = draft.roles[roleId];
       const locked = roleId === 'observer';
       const effortOptions = effortOptionsFor(groups, role.provider, role.model);
@@ -1165,6 +1217,15 @@ window.__ModuleLoader__.load({
         locked ? React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, color: color.warn, fontSize: 12 } },
           renderIcon(ui, ICON_WARNING, { size: 14 }), t('observerLocked')) : null,
         advOpen ? React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, borderTop: `1px solid ${color.border}`, paddingTop: 8 } },
+          // Council roles (seats and the synthesizer) cannot mount MCP tools:
+          // preset/config.js rejects a non-empty list outright, so the row
+          // renders nothing instead of a control whose value would be refused.
+          COUNCIL_ROLE_IDS.includes(roleId)
+            ? null
+            : React.createElement(McpSelect, {
+              servers, value: role.mcps, disabled: locked || !writable,
+              onChange: (names) => onChange(roleId, { mcps: names }), t,
+            }),
           React.createElement('div', { style: { display: 'flex', gap: 12 } },
             React.createElement(Field, { label: t('maxTokens') },
               React.createElement(ui.Input, {
@@ -1208,6 +1269,35 @@ window.__ModuleLoader__.load({
 
     // -------------------------------------------------------------- card
     /**
+     * The orchestrator as the card can identify it. The host catalog exposes
+     * the deployment default, not the session's live selection, so the card
+     * labels that route honestly, falls back to an explicit "inherits the
+     * session model" notice, and offers no edit control: the composer's model
+     * picker owns the live route.
+     */
+    function OrchestratorSection({ models, role, t }) {
+      const hostDefault = models.status === 'ready' ? models.default : undefined;
+      const label = hostDefault === undefined ? 'orchestratorModelInherited' : 'orchestratorModelHostDefault';
+      const modelText = hostDefault === undefined
+        ? '—'
+        : `${hostDefault.provider}/${hostDefault.model}${hostDefault.effort ? ' · ' + hostDefault.effort : ''}`;
+      // The shipped document pins only the orchestrator's effort; it has no
+      // route of its own because it IS the session's model.
+      const effort = typeof role?.effort === 'string' && role.effort !== '' ? role.effort : undefined;
+      return React.createElement('div', { style: { border: `1px solid ${color.border}`, borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 } },
+        React.createElement('span', { style: { fontSize: 13, fontWeight: 600, color: color.text } }, t('orchestratorGroup')),
+        React.createElement(Field, { label: t(label), grow: false },
+          React.createElement('span', {
+            style: { fontSize: 13, color: hostDefault === undefined ? color.tertiary : color.text, lineHeight: '18px', wordBreak: 'break-all' },
+          }, modelText)),
+        effort === undefined ? null : React.createElement(Field, { label: t('effort'), grow: false },
+          React.createElement('span', { style: { fontSize: 13, color: color.text, lineHeight: '18px' } },
+            effortLabel({ value: effort, label: effort }, t))),
+        React.createElement('span', { style: { fontSize: 11, lineHeight: '16px', color: color.tertiary } }, t('orchestratorNote')),
+      );
+    }
+
+    /**
      * The revision fence to send with a write.
      *
      * React state lags the host: `mutate` bumps the revision, and the row
@@ -1247,19 +1337,19 @@ window.__ModuleLoader__.load({
       // and the profile name is the only proof of what is about to disappear.
       const [deleteModal, setDeleteModal] = React.useState({ open: false, profileId: undefined, displayName: '', revision: undefined, error: undefined });
       const [toast, setToast] = React.useState(null);
-      const [models, setModels] = React.useState({ status: 'loading', groups: [] });
+      const [models, setModels] = React.useState({ status: 'loading', groups: [], default: undefined });
       const loadModels = React.useCallback(() => {
         // DSH 0.1.2: the model catalog moved behind the host remote face
         // (ctx.remote.session.modelCatalog()); 0.1.1's connection.api.llm is
         // gone. Degrade to the error notice when the face is unavailable so
         // the card still renders with configured values intact.
         if (remote?.session?.modelCatalog === undefined) {
-          setModels({ status: 'error', groups: [] });
+          setModels({ status: 'error', groups: [], default: undefined });
           return;
         }
         Promise.resolve(remote.session.modelCatalog()).then((response) => {
           if (response?.ok !== true || response.value === undefined) {
-            setModels({ status: 'error', groups: [] });
+            setModels({ status: 'error', groups: [], default: undefined });
             return;
           }
           const groups = (response.value.groups ?? []).map((group) => ({
@@ -1273,8 +1363,17 @@ window.__ModuleLoader__.load({
               ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
             })),
           }));
-          setModels({ status: 'ready', groups });
-        }).catch(() => setModels({ status: 'error', groups: [] }));
+          // `default` is the deployment's model for an unconfigured session:
+          // the card shows it as the orchestrator's host route (read-only).
+          const hostDefault = response.value.default;
+          setModels({
+            status: 'ready',
+            groups,
+            default: hostDefault && typeof hostDefault.provider === 'string' && typeof hostDefault.model === 'string'
+              ? { provider: hostDefault.provider, model: hostDefault.model, effort: hostDefault.reasoningEffort }
+              : undefined,
+          });
+        }).catch(() => setModels({ status: 'error', groups: [], default: undefined }));
       }, [remote]);
       React.useEffect(() => { loadModels(); }, [loadModels]);
 
@@ -1734,16 +1833,19 @@ window.__ModuleLoader__.load({
       // last; the Council group takes its previous position above it.
       const upstreamRows = UPSTREAM_ROLE_IDS.filter((roleId) => roleId !== 'observer').map((roleId) => React.createElement(RoleRow, {
         key: roleId, roleId, draft: current, groups: models.groups, modelsStatus: models.status,
+        servers: editEffective.mcpServers ?? base.mcpServers ?? EMPTY_SERVERS, writable,
         advOpen: expanded[roleId] === true,
         onAdvancedToggle: () => toggleAdvanced(roleId), onChange: changeRole, t,
       }));
       const observerRow = React.createElement(RoleRow, {
         key: 'observer', roleId: 'observer', draft: current, groups: models.groups, modelsStatus: models.status,
+        servers: editEffective.mcpServers ?? base.mcpServers ?? EMPTY_SERVERS, writable,
         advOpen: expanded.observer === true,
         onAdvancedToggle: () => toggleAdvanced('observer'), onChange: changeRole, t,
       });
       const councilRows = COUNCIL_ROLE_IDS.map((roleId) => React.createElement(RoleRow, {
         key: roleId, roleId, draft: current, groups: models.groups, modelsStatus: models.status,
+        servers: editEffective.mcpServers ?? base.mcpServers ?? EMPTY_SERVERS, writable,
         advOpen: expanded[roleId] === true,
         onAdvancedToggle: () => toggleAdvanced(roleId), onChange: changeRole, t,
         // The synthesizer has no switch: it follows the seats. The row only
@@ -1760,6 +1862,16 @@ window.__ModuleLoader__.load({
         ...councilRows,
       );
       const roleRows = [...upstreamRows, councilGroup, observerRow];
+      // Orchestrator state in the edited document: the shipped entry overlaid by
+      // the user's. It never has a row of its own (no delegation tool), but a
+      // pinned route there is what `inheritModelFrom: 'orchestrator'` follows.
+      const orchestratorEntry = {
+        ...(base.presets?.[current.preset]?.orchestrator ?? EMPTY_ROLE),
+        ...(editEffective.presets?.[current.preset]?.orchestrator ?? EMPTY_ROLE),
+      };
+      const orchestratorSection = React.createElement(OrchestratorSection, {
+        models, role: orchestratorEntry, t,
+      });
 
       // The profile strip lives at the top of the expanded card: choosing a
       // profile only changes WHAT is edited; the session is untouched.
@@ -1906,8 +2018,7 @@ window.__ModuleLoader__.load({
         React.createElement('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l2)', padding: '14px 16px 16px', display: 'flex', flexDirection: 'column', gap: 10, color: color.text } },
         profileStrip,
         actions,
-        React.createElement('div', { style: { display: 'flex', gap: 6, fontSize: 12, color: color.secondary, background: color.hover, borderRadius: 8, padding: '6px 8px' } },
-          t('orchestratorNote')),
+        orchestratorSection,
         roleRows,
         !writable ? React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, color: color.warn, fontSize: 12 } },
           renderIcon(ui, ICON_WARNING, { size: 14 }), t('readOnly')) : null,

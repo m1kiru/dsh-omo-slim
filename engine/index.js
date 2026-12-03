@@ -22,7 +22,6 @@ export { compilePatch } from './compile.js';
 export {
   BASE_ROLE_IDS,
   COUNCIL_ROLE_ID,
-  DEFAULT_MAX_TOKENS,
   DEFAULT_ROLE_PLUGIN,
   MIN_COUNCIL_SEATS,
   PROTECTED_ROLES,

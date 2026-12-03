@@ -21,6 +21,8 @@
     "engine",
     "preset",
     "client",
+    "config",
+    "prompts",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"

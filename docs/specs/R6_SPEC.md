@@ -43,6 +43,12 @@ OpenCode-документ может описывать сущности, кот
 `disabled_hooks`/`disabled_tools` из OpenCode-документа доходят до
 `resolvedConfig` без изменений.
 
+## Статус
+
+Эта спецификация superseded by R7: `~/.config/opencode` больше не является
+источником конфигурации или prompt-файлов. Актуальный порядок источников,
+bundled-перевод и содержимое пакета описаны в `docs/specs/R7_SPEC.md`.
+
 ## Проверки
 
 `node --check lib/*.js preset/*.js engine/*.js`, три набора `node --test`,

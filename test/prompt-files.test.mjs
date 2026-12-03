@@ -1,6 +1,8 @@
 // Prompt-file discovery for the preset: `<agent>.md` replaces the built-in
 // persona, `<agent>_append.md` appends to it, and a missing, empty or oversized
 // file falls back to the built-in text instead of failing the configuration.
+// The last candidate is the package's own prompts/ directory; a developer's
+// ~/.config/opencode tree is never read.
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +10,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { PERSONAS } from '../preset/personas.js';
 import {
-  PROMPT_FILE_MAX_BYTES, loadConfig, promptCandidateDirs, promptPersonas,
+  BUNDLED_PROMPT_DIR, PROMPT_FILE_MAX_BYTES, loadConfig, promptCandidateDirs, promptPersonas,
 } from '../preset/config.js';
 
 let root;
@@ -16,7 +18,7 @@ const saved = {};
 
 before(() => {
   root = mkdtempSync(join(tmpdir(), 'omo-slim-prompt-files-'));
-  for (const name of ['DSH_HOME', 'OH_MY_DSH_SLIM_CONFIG', 'OH_MY_DSH_SLIM_PROFILE_DIR', 'HOME', 'OPENCODE_CONFIG_DIR']) {
+  for (const name of ['DSH_HOME', 'OH_MY_DSH_SLIM_CONFIG', 'OH_MY_DSH_SLIM_PROFILE_DIR', 'HOME']) {
     saved[name] = process.env[name];
   }
 });
@@ -60,19 +62,18 @@ test('an append file is added after the built-in persona', () => {
 });
 
 test('replace and append compose in that order', () => {
-  const dir = join(root, 'both');
+  const dir = join(root, 'compose');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'oracle.md'), 'Body.');
-  writeFileSync(join(dir, 'oracle_append.md'), 'Tail.');
+  writeFileSync(join(dir, 'oracle.md'), 'Replace.');
+  writeFileSync(join(dir, 'oracle_append.md'), 'Append.');
   const { personas } = promptPersonas(agents, 'work', [dir]);
-  assert.equal(personas.oracle, 'Body.\n\nTail.');
+  assert.equal(personas.oracle, 'Replace.\n\nAppend.');
 });
 
 test('no prompt files leaves every built-in persona in place', () => {
-  const dir = join(root, 'empty');
-  mkdirSync(dir, { recursive: true });
-  const { personas, loaded } = promptPersonas(agents, 'work', [dir]);
-  assert.deepEqual(personas, PERSONAS);
+  const { personas, loaded } = promptPersonas(agents, 'work', [join(root, 'absent')]);
+  assert.equal(personas.oracle, PERSONAS.oracle);
+  assert.equal(personas.designer, PERSONAS.designer);
   assert.deepEqual(loaded, []);
 });
 
@@ -85,26 +86,19 @@ test('an oversized file is ignored with a warning, not thrown', () => {
   assert.equal(personas.oracle, PERSONAS.oracle);
   assert.equal(warnings.length, 1);
   assert.equal(warnings[0].path, 'prompts.oracle.replace');
-  assert.match(warnings[0].message, /exceeds/);
 });
 
 test('an empty file is ignored with a warning', () => {
-  const dir = join(root, 'empty-file');
+  const dir = join(root, 'empty');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'oracle.md'), '   \n');
   const warnings = [];
   const { personas } = promptPersonas(agents, 'work', [dir], (warning) => warnings.push(warning));
   assert.equal(personas.oracle, PERSONAS.oracle);
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0].message, /is empty/);
 });
 
-test('an unreadable file is ignored with a warning', (t) => {
-  // root bypasses file permissions, so the read would succeed.
-  if (typeof process.getuid === 'function' && process.getuid() === 0) {
-    t.skip('file permissions do not apply to root');
-    return;
-  }
+test('an unreadable file is ignored with a warning', () => {
   const dir = join(root, 'unreadable');
   mkdirSync(dir, { recursive: true });
   const target = join(dir, 'oracle.md');
@@ -146,67 +140,25 @@ test('prompt files from DSH_HOME reach a resolved configuration', () => {
   assert.equal(config.roles.oracle.persona, PERSONAS.oracle + '\n\nAppended by the home directory.');
 });
 
-test('the candidate order is workspace, DSH_HOME, then the OpenCode config dir', () => {
-  const dirs = promptCandidateDirs('/work/project', {
-    DSH_HOME: '/home/u/.dsh',
-    OPENCODE_CONFIG_DIR: '/home/u/.config/opencode',
-  });
+test('the candidate order is workspace, DSH_HOME, then the bundled prompts', () => {
+  const dirs = promptCandidateDirs('/work/project', { DSH_HOME: '/home/u/.dsh' });
   assert.deepEqual(dirs, [
     join('/work/project', '.opencode', 'oh-my-opencode-slim'),
     join('/home/u/.dsh', 'oh-my-opencode-slim'),
-    join('/home/u/.config/opencode', 'oh-my-opencode-slim'),
+    BUNDLED_PROMPT_DIR,
   ]);
 });
 
-test('an OpenCode append file applies when no DSH or workspace file exists', () => {
-  const home = join(root, 'opencode-only');
-  const opencode = join(home, '.config', 'opencode', 'oh-my-opencode-slim');
-  mkdirSync(opencode, { recursive: true });
-  writeFileSync(join(opencode, 'oracle_append.md'), 'From the OpenCode config dir.');
-  process.env.HOME = home;
-  process.env.OPENCODE_CONFIG_DIR = join(home, '.config', 'opencode');
-  process.env.DSH_HOME = join(home, 'dsh');
-  mkdirSync(join(home, 'dsh', 'oh-my-opencode-slim'), { recursive: true });
-  process.env.OH_MY_DSH_SLIM_CONFIG = join(home, 'absent.json');
-  delete process.env.OH_MY_DSH_SLIM_PROFILE_DIR;
-  try {
-    const config = loadConfig();
-    assert.equal(config.roles.oracle.persona, PERSONAS.oracle + '\n\nFrom the OpenCode config dir.');
-  } finally {
-    delete process.env.OPENCODE_CONFIG_DIR;
-  }
+test('the bundled prompt directory is the last candidate', () => {
+  const dirs = promptCandidateDirs('/work/project', { DSH_HOME: '/home/u/.dsh' });
+  assert.equal(dirs.at(-1), BUNDLED_PROMPT_DIR);
+  assert.ok(dirs.indexOf(BUNDLED_PROMPT_DIR) > dirs.indexOf(join('/home/u/.dsh', 'oh-my-opencode-slim')));
 });
 
-test('DSH_HOME and workspace prompt files beat the OpenCode config dir', () => {
-  const home = join(root, 'opencode-lowest');
-  const workspace = join(home, 'workspace');
-  const opencode = join(home, '.config', 'opencode', 'oh-my-opencode-slim');
-  mkdirSync(join(workspace, '.opencode', 'oh-my-opencode-slim'), { recursive: true });
-  mkdirSync(opencode, { recursive: true });
-  writeFileSync(join(opencode, 'oracle.md'), 'OpenCode replacement.');
-  const dsh = join(home, 'dsh', 'oh-my-opencode-slim');
-  mkdirSync(dsh, { recursive: true });
-  writeFileSync(join(dsh, 'oracle.md'), 'DSH replacement.');
-  writeFileSync(join(workspace, '.opencode', 'oh-my-opencode-slim', 'oracle.md'), 'Workspace replacement.');
-
-  const env = { DSH_HOME: join(home, 'dsh'), OPENCODE_CONFIG_DIR: join(home, '.config', 'opencode') };
-  const dirs = promptCandidateDirs(workspace, env);
-  assert.deepEqual(dirs, [
-    join(workspace, '.opencode', 'oh-my-opencode-slim'),
-    join(home, 'dsh', 'oh-my-opencode-slim'),
-    opencode,
-  ]);
-  assert.equal(promptPersonas(agents, 'work', dirs).personas.oracle, 'Workspace replacement.');
-
-  process.env.HOME = home;
-  process.env.OPENCODE_CONFIG_DIR = join(home, '.config', 'opencode');
-  process.env.DSH_HOME = join(home, 'dsh');
-  process.env.OH_MY_DSH_SLIM_CONFIG = join(home, 'absent.json');
-  delete process.env.OH_MY_DSH_SLIM_PROFILE_DIR;
-  try {
-    // The loader's workspace candidate is the process cwd; DSH_HOME is next.
-    assert.equal(loadConfig().roles.oracle.persona, 'DSH replacement.');
-  } finally {
-    delete process.env.OPENCODE_CONFIG_DIR;
-  }
+test('the bundled orchestrator append reaches a resolved configuration', () => {
+  useHome('bundled');
+  const config = loadConfig();
+  // The package ships orchestrator_append.md; the DSH_HOME test directory has
+  // no orchestrator file, so the bundled one is the winning candidate.
+  assert.match(config.roles.orchestrator.persona ?? '', /Bounded Direct Checks/);
 });

@@ -7,7 +7,7 @@ import { plugins, definition, parsePlanSection } from '../preset/preset.js';
 import { ROLE_TABLE, composeRolePersona, patchedContext, resolveRole } from '../preset/roles.js';
 import { UPSTREAM_ROLE_IDS } from '../preset/role-ids.js';
 import { roleDescription } from '../preset/role-wording.js';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -121,10 +121,16 @@ for (const roleId of UPSTREAM_ROLE_IDS) {
   test(roleId + ' persona and role description exactly match upstream', () => {
     const id = 'tool-subagent-' + roleId;
     const body = row(id).config.definition.persona;
-    assert.equal(body, original(id).config.persona);
+    const append = roleId === 'explorer' || roleId === 'designer'
+      ? readFileSync(new URL('../prompts/' + roleId + '_append.md', import.meta.url), 'utf8').trim()
+      : undefined;
+    const expectedBody = append
+      ? original(id).config.persona + '\n\n' + append
+      : original(id).config.persona;
+    assert.equal(body, expectedBody);
     assert.equal(ROLE_TABLE[roleId].description, original(id).config.description);
     assert.equal(composeRolePersona(roleId, body, 'user append'),
-      'Internal role id: dsh-omo-slim-role:' + roleId + '.\n\n' + original(id).config.persona + '\n\nuser append');
+      'Internal role id: dsh-omo-slim-role:' + roleId + '.\n\n' + expectedBody + '\n\nuser append');
     assert.equal(row(id).config.provider, 'spawn');
     assert.equal(row(id).config.backgroundMode, 'continuable');
     assert.equal(row(id).config.maxDepth, 1);

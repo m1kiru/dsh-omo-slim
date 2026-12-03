@@ -5,6 +5,17 @@ import { makeProfileEndpoints, profileIdForDisplayName, revisionForConfig, named
 import { bindProfileContext, loadConfig } from '../preset/config.js';
 import { fitFilterToKnown, resolveRole } from '../preset/roles.js';
 
+// These tests drive named profiles through an explicit context, which the
+// loader consults only when no explicit config file is set. The suite-wide
+// isolation file points that variable at an absent path, so clear it here and
+// restore it after the file.
+const savedConfigPath = process.env.OH_MY_DSH_SLIM_CONFIG;
+delete process.env.OH_MY_DSH_SLIM_CONFIG;
+test.after(() => {
+  if (savedConfigPath === undefined) delete process.env.OH_MY_DSH_SLIM_CONFIG;
+  else process.env.OH_MY_DSH_SLIM_CONFIG = savedConfigPath;
+});
+
 function fixture() {
   const entry = { options: { id: 'dsh-omo-slim-profiles', config: { unrelated: { preserve: true }, profiles: {} } } };
   let lock = Promise.resolve();

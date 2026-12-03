@@ -24,6 +24,12 @@ Initial DSH port and v1 documentation, consolidating the R0-R3 implementation.
   hook support and limitations. Kept package version `0.1.0` and the existing
   license unchanged.
 
+- **R7a: self-contained upstream config and prompts.** Added the active
+  `config/bundled.jsonc` plus orchestrator, explorer, designer and council prompt
+  appends to the package. The bundled upstream-shaped document is translated to
+  DSH role routes at load time; inert keys remain unchanged. Live
+  `~/.config/opencode` config and prompt files are no longer read.
+
 ## Compatibility
 
 The package admits `>=0.2.0-rc.2 <0.3.0-0`. See the README for the verified host

@@ -1,0 +1,199 @@
+{
+  "$schema": "https://unpkg.com/oh-my-opencode-slim@latest/oh-my-opencode-slim.schema.json",
+  "preset": "default",
+  "fallback": {
+    "enabled": true,
+    "maxRetries": 6,
+    "retryDelayMs": 3000
+  },
+  "disabled_hooks": [
+    "phase-reminder"
+  ],
+  "disabled_tools": [
+    "marketplace_inspect",
+    "marketplace_manage",
+    "acp_run"
+  ],
+  // Корневой блок agents — источник истины по агенту (пресеты ниже задают
+  // только модель/skills/mcps). media-gen пишет файлы через плагин
+  // plugins/media-gen.ts, поэтому edit/bash/task запрещены.
+  "agents": {
+    "media-gen": {
+      "model": [
+        { "id": "claudehub/Qwen-3.8-Max", "variant": "high" },
+        "claudehub/gemini-flash-3.8"
+      ],
+      "temperature": 0.2,
+      "description": "Генерация изображений (и видео при включённом фича-флаге) через claudehub-media",
+      "skills": [],
+      "mcps": [],
+      "permission": {
+        "*": "deny",
+        "read": "allow",
+        "image_generate_advanced": "allow",
+        "video_generate": "allow"
+      },
+      "prompt": "Ты media-gen. Единственная задача: по промпту пользователя вызвать инструмент media-плагина (image_generate_advanced, либо video_generate при включённом флаге), дождаться файла и вернуть путь."
+    },
+    // Синтезатор Council: собирает ответы мест в один отчёт. Все модели —
+    // claudehub.
+    "council": {
+      "model": [
+        { "id": "claudehub/gemini-4-carbon", "variant": "high" },
+        { "id": "claudehub/kimi-k3.1-pro", "variant": "high" },
+        "claudehub/gemini-flash-3.8"
+      ]
+    }
+  },
+  // Council: параллельный опрос нескольких моделей и синтез. Места read-only.
+  // Все места на claudehub, opencode-go в совете не используется. Вендоры
+  // разные (Google, Moonshot, Alibaba, Zhipu), чтобы ошибки не совпадали.
+  "council": {
+    "default_preset": "default",
+    "presets": {
+      "default": {
+        "reasoning": {
+          "model": [
+            { "id": "opencode-go/gemini-4-argon", "variant": "high" },
+            { "id": "claudehub/gemini-4-carbon", "variant": "high" },
+            { "id": "claudehub/kimi-k3.1-pro", "variant": "high" }
+          ]
+        },
+        "kimi": {
+          "model": [
+            { "id": "opencode-go/kimi-k3.1-pro", "variant": "high" },
+            { "id": "claudehub/kimi-k3.1-pro", "variant": "high" },
+            { "id": "claudehub/qwen4-max", "variant": "high" }
+          ]
+        },
+        "qwen": {
+          "model": [
+            { "id": "opencode-go/qwen4-max", "variant": "high" },
+            { "id": "claudehub/qwen4-max", "variant": "high" },
+            { "id": "claudehub/Qwen-3.8-Max", "variant": "high" }
+          ]
+        },
+        "glm": {
+          "model": [
+            { "id": "claudehub/grok-4.7", "variant": "high" },
+            { "id": "claudehub/glm-5.3", "variant": "high" }
+          ]
+        }
+      }
+    }
+  },
+  // Модели: первым идёт opencode-go (подписка), claudehub — fallback; где аналога в GO нет, слот остаётся claudehub.
+  "presets": {
+    "default": {
+      "orchestrator": {
+        "model": [
+          { "id": "opencode-go/qwen4-max", "variant": "high" },
+          { "id": "claudehub/qwen4-max", "variant": "high" },
+          { "id": "claudehub/Qwen3.8-max", "variant": "low" }
+        ],
+        "skills": ["*"],
+        "mcps": []
+      },
+      "oracle": {
+        "model": [
+          { "id": "opencode-go/qwen4-max", "variant": "high" },
+          { "id": "opencode-go/kimi-k3.1-pro", "variant": "high" },
+          { "id": "claudehub/kimi-k3.1-pro", "variant": "high" },
+          { "id": "claudehub/qwen4-max", "variant": "high" }
+        ],
+        "skills": [],
+        "mcps": ["graph-indexer", "context7", "camoufox"]
+      },
+      "designer": {
+        "model": [
+          { "id": "opencode-go/qwen4-max", "variant": "high" },
+          { "id": "claudehub/qwen4-max", "variant": "high" },
+          { "id": "claudehub/Qwen-3.8-Max", "variant": "high" },
+          "claudehub/gemini-flash-3.8"
+        ],
+        "skills": ["antislop", "antislop-ui", "antislop-human", "antislop-layoutmobile", "antislop-copywriting", "frontend-design"],
+        "mcps": ["camoufox", "context7", "antislop-contrast"]
+      },
+      "explorer": {
+        "model": [
+          { "id": "claudehub/Qwen-3.8-Max", "variant": "high" },
+          { "id": "claudehub/deepseek-v4.1-flash-1017", "variant": "high" },
+          { "id": "claudehub/MiniMax-M3.1-Flash", "variant": "high" }
+        ],
+        "skills": ["*"],
+        "mcps": ["graph-indexer", "context7", "camoufox", "gh_grep"]
+      },
+      "fixer": {
+        "model": [
+          { "id": "claudehub/deepseek-v4.1-flash-1017", "variant": "high" },
+          { "id": "claudehub/MiniMax-M3.1-Flash", "variant": "high" }
+        ],
+        "skills": ["*"],
+        "mcps": ["graph-indexer", "camoufox", "wordcraft", "gridcraft", "deckcraft", "pdfcraft", "figcraft"]
+      },
+      "media-gen": {
+        "model": [
+          "claudehub/Qwen-3.8-Max",
+          "claudehub/gemini-flash-3.8"
+        ],
+        "skills": [],
+        "mcps": []
+      }
+    },
+    // Free-тир: только модели с фактическим $0 (ID сверены по каталогу 26.11.2026:
+    // opencode/deepseek-v4.1-flash-free, opencode/mimo-v2.6-flash-free,
+    // opencode-go/hy4-flash-free, opencode-go/beam-free).
+    "opencode-free": {
+      "orchestrator": {
+        "model": [
+          { "id": "opencode/deepseek-v4.1-flash-free", "variant": "high" },
+          { "id": "opencode-go/hy4-flash-free", "variant": "high" },
+          "opencode/mimo-v2.6-flash-free"
+        ],
+        "skills": ["*"],
+        "mcps": []
+      },
+      "oracle": {
+        "model": [
+          { "id": "opencode/deepseek-v4.1-flash-free", "variant": "max" },
+          { "id": "opencode-go/hy4-flash-free", "variant": "high" },
+          { "id": "opencode-go/beam-free", "variant": "high" }
+        ],
+        "skills": [],
+        "mcps": ["graph-indexer", "context7", "camoufox"]
+      },
+      "designer": {
+        "model": [
+          { "id": "opencode-go/hy4-flash-free", "variant": "high" },
+          "opencode/mimo-v2.6-flash-free",
+          { "id": "opencode-go/beam-free", "variant": "medium" }
+        ],
+        "skills": ["antislop", "antislop-ui", "antislop-human", "antislop-layoutmobile", "antislop-copywriting", "frontend-design"],
+        "mcps": ["camoufox", "context7", "antislop-contrast"]
+      },
+      "explorer": {
+        "model": [
+          { "id": "opencode-go/beam-free", "variant": "low" },
+          { "id": "opencode-go/hy4-flash-free", "variant": "none" },
+          "opencode/mimo-v2.6-flash-free"
+        ],
+        "skills": ["*"],
+        "mcps": ["graph-indexer", "context7", "camoufox", "gh_grep"]
+      },
+      "fixer": {
+        "model": [
+          { "id": "opencode/deepseek-v4.1-flash-free", "variant": "low" },
+          { "id": "opencode-go/hy4-flash-free", "variant": "high" },
+          { "id": "opencode-go/beam-free", "variant": "low" }
+        ],
+        "skills": ["*"],
+        "mcps": ["graph-indexer", "camoufox", "wordcraft", "gridcraft", "deckcraft", "pdfcraft", "figcraft"]
+      },
+      "media-gen": {
+        "model": "opencode/deepseek-v4.1-flash-free",
+        "skills": [],
+        "mcps": []
+      }
+    }
+  }
+}

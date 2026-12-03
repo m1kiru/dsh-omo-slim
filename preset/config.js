@@ -3,11 +3,12 @@
 // Channels, in descending priority:
 //   1. $OH_MY_DSH_SLIM_CONFIG                        (explicit file, tests/CI)
 //   2. named profile                                 (omdsProfiles.read)
-//   3. native settings                               (configEditor ns)
-//   4. $DSH_HOME/oh-my-dsh-slim.json                  (the documented user file)
-//   5. workspace .opencode/oh-my-opencode-slim.json[c]
-//   6. OpenCode config directory oh-my-opencode-slim.json[c]
-//   7. defaults.json bundled with the preset
+//   3. profile snapshot                              (profile.json)
+//   4. native settings                               (configEditor ns)
+//   5. $DSH_HOME/oh-my-opencode-slim.json[c] (legacy DSH filename follows)
+//   6. workspace .opencode/oh-my-opencode-slim.json[c]
+//   7. package-bundled config/bundled.jsonc
+// OpenCode's live config directory is never consulted.
 //
 // The preset document keeps the 0.1.x shape (`presets.<name>` holds flat role
 // objects) because the settings card and the profile registry write it. This
@@ -101,7 +102,8 @@ function readJson(path) {
 
 let cachedDefaults;
 function readDefaults() {
-  // defaults.json ships beside this module (preset/), not at the package root.
+  // The DSH defaults remain the base. The bundled OMO Slim document is the
+  // lowest-priority user layer, not a replacement for DSH-native defaults.
   cachedDefaults ??= readJson(join(ROOT, 'defaults.json'));
   return cachedDefaults;
 }
@@ -112,20 +114,101 @@ function userConfigPath() {
   return undefined;
 }
 
-/** File names an omo-slim document may use in OpenCode directories. */
-const OPENCODE_CONFIG_NAMES = ['oh-my-opencode-slim.jsonc', 'oh-my-opencode-slim.json'];
+/** The package root; `ROOT` is `preset/`, bundled assets sit beside it. */
+const PACKAGE_ROOT = dirname(ROOT);
+/** Bundled user document, shipped with the package (never a live OpenCode file). */
+export const BUNDLED_CONFIG_PATH = join(PACKAGE_ROOT, 'config', 'bundled.jsonc');
+/** Bundled prompt directory, the last prompt-file candidate. */
+export const BUNDLED_PROMPT_DIR = join(PACKAGE_ROOT, 'prompts');
 
-/**
- * The OpenCode config directory: `$OPENCODE_CONFIG_DIR` when set, otherwise
- * `~/.config/opencode`.
- * @param {string} [home]
- * @param {Record<string, string|undefined>} [env]
- * @returns {string}
- */
-export function openCodeConfigDir(home = homedir(), env = process.env) {
-  const configured = env.OPENCODE_CONFIG_DIR;
-  if (typeof configured === 'string' && configured.trim() !== '') return configured;
-  return join(home, '.config', 'opencode');
+/** Read a JSONC document, with the path named in the failure. */
+function readJsonc(path) {
+  try {
+    return parseJsonc(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new Error('dsh-omo-slim: invalid JSON configuration at ' + path + ': ' + error.message);
+  }
+}
+
+const UPSTREAM_ROLE_KEYS = new Set([
+  'model', 'provider', 'variant', 'effort', 'reasoningEffort', 'maxTokens',
+  'temperature', 'mcps', 'tools', 'deny', 'enabled', 'personaAppend',
+  'skills', 'description', 'permission',
+]);
+
+/** Translate one OpenCode route/model entry to the existing DSH compact shape. */
+function translateUpstreamRole(input, warnings, path) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    warnings.push({ path, message: 'expected role object; skipping it' });
+    return null;
+  }
+  const out = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (!UPSTREAM_ROLE_KEYS.has(key)) {
+      warnings.push({ path: path + '.' + key, message: 'unknown role key "' + key + '" is ignored' });
+      continue;
+    }
+    if (key !== 'model') out[key] = value;
+  }
+  const rawModel = input.model;
+  const model = Array.isArray(rawModel) ? rawModel[0] : rawModel;
+  if (typeof model === 'string') {
+    const slash = model.indexOf('/');
+    if (slash > 0) {
+      out.provider = model.slice(0, slash);
+      out.model = model.slice(slash + 1);
+    } else {
+      warnings.push({ path: path + '.model', message: 'model route must use provider/model; skipping route' });
+    }
+  } else if (model && typeof model === 'object' && typeof model.id === 'string') {
+    const slash = model.id.indexOf('/');
+    if (slash > 0) {
+      out.provider = model.id.slice(0, slash);
+      out.model = model.id.slice(slash + 1);
+      if (typeof model.variant === 'string') out.variant = model.variant;
+    } else {
+      warnings.push({ path: path + '.model', message: 'model id must use provider/model; skipping route' });
+    }
+  } else if (rawModel !== undefined) {
+    warnings.push({ path: path + '.model', message: 'unsupported model value; skipping route' });
+  }
+  if (typeof input.provider === 'string' && typeof input.model === 'string') {
+    out.provider = input.provider;
+    out.model = input.model;
+  }
+  return out;
+}
+
+/** Read a JSONC candidate and translate the upstream OMO vocabulary. */
+function readOpenCodeCandidate(path) {
+  const warnings = [];
+  const doc = translateOpenCodeDocument(readJsonc(path), warnings);
+  return { doc, warnings };
+}
+
+export function translateOpenCodeDocument(document, warnings = []) {
+  const source = document && typeof document === 'object' && !Array.isArray(document) ? document : {};
+  // Preserve all source fields outside the role entries translated below.
+  const translated = { ...source };
+  const presets = {};
+  for (const [presetName, preset] of Object.entries(source.presets ?? {})) {
+    if (!preset || typeof preset !== 'object' || Array.isArray(preset)) {
+      presets[presetName] = preset;
+      continue;
+    }
+    const roles = {};
+    for (const [roleId, entry] of Object.entries(preset)) {
+      if (['extends', 'description', 'marketplace', 'agents'].includes(roleId)) continue;
+      const role = translateUpstreamRole(entry, warnings, 'presets.' + presetName + '.' + roleId);
+      if (role !== null) roles[roleId] = role;
+    }
+    presets[presetName] = roles;
+  }
+  if (Object.keys(presets).length > 0) translated.presets = presets;
+  translated.roles = { ...(source.roles ?? {}) };
+  // Agents and top-level controls are retained byte-for-byte; the current DSH
+  // adapter can warn/skip unknown agents while preserving all inert fields.
+  return translated;
 }
 
 /** The home directory an env object describes. */
@@ -134,27 +217,23 @@ function homeFrom(env, fallback = homedir()) {
   return typeof home === 'string' && home.length > 0 ? home : fallback;
 }
 
-/**
- * Lowest-priority config candidates, in order: the workspace `.opencode`
- * directory, then the user's OpenCode config directory. Explicit DSH and
- * environment sources always win over these.
- * @param {string} [cwd]
- * @param {Record<string, string|undefined>} [env]
- * @returns {string[]}
- */
-export function openCodeConfigCandidates(cwd = process.cwd(), env = process.env, home = homeFrom(env)) {
-  const names = new Set();
-  const dirs = [
-    ...(typeof cwd === 'string' && cwd.length > 0 ? [join(cwd, '.opencode')] : []),
-    openCodeConfigDir(home, env),
+/** `oh-my-opencode-slim.json[c]`, then the legacy `oh-my-dsh-slim.json`, in DSH_HOME. */
+export function dshConfigCandidates(env = process.env, home = homeFrom(env)) {
+  const dshHome = typeof env.DSH_HOME === 'string' && env.DSH_HOME.length > 0 ? env.DSH_HOME : join(home, '.dsh');
+  return [
+    join(dshHome, 'oh-my-opencode-slim.jsonc'),
+    join(dshHome, 'oh-my-opencode-slim.json'),
+    join(dshHome, USER_CONFIG_NAME),
   ];
-  for (const dir of dirs) {
-    for (const name of OPENCODE_CONFIG_NAMES) {
-      const candidate = join(dir, name);
-      if (!names.has(candidate)) names.add(candidate);
-    }
-  }
-  return [...names];
+}
+
+/** Workspace-local config candidates under `.opencode/`. */
+export function workspaceConfigCandidates(cwd = process.cwd()) {
+  if (typeof cwd !== 'string' || cwd.length === 0) return [];
+  return [
+    join(cwd, '.opencode', 'oh-my-opencode-slim.jsonc'),
+    join(cwd, '.opencode', 'oh-my-opencode-slim.json'),
+  ];
 }
 
 /** Maximum size of a prompt file; larger files are ignored with a warning. */
@@ -162,8 +241,7 @@ export const PROMPT_FILE_MAX_BYTES = 64 * 1024;
 
 /**
  * Where prompt files are looked up: the workspace-local directory first, then
- * the user-level one under DSH_HOME, then the OpenCode config directory (the
- * omo-slim convention adapted to DSH).
+ * the user-level one under DSH_HOME, then the package-bundled prompts/.
  * @param {string} [cwd]
  * @param {Record<string, string|undefined>} [env]
  * @returns {string[]}
@@ -174,7 +252,7 @@ export function promptCandidateDirs(cwd = process.cwd(), env = process.env) {
   if (typeof cwd === 'string' && cwd.length > 0) dirs.push(join(cwd, '.opencode', 'oh-my-opencode-slim'));
   const dshHome = typeof env.DSH_HOME === 'string' && env.DSH_HOME.length > 0 ? env.DSH_HOME : join(home, '.dsh');
   dirs.push(join(dshHome, 'oh-my-opencode-slim'));
-  dirs.push(join(openCodeConfigDir(home, env), 'oh-my-opencode-slim'));
+  dirs.push(BUNDLED_PROMPT_DIR);
   return dirs;
 }
 
@@ -273,17 +351,23 @@ function collectDocument(ctx) {
   if (native !== undefined) return { doc: native, source: 'DSH plugin settings: ' + SETTINGS_NS };
   const path = userConfigPath();
   if (path !== undefined && existsSync(path)) return { doc: readJson(path), source: path };
-  // Lowest-priority sources: an OpenCode workspace or config-directory document.
-  // They are read as JSONC and never override a DSH-owned file.
-  for (const candidate of openCodeConfigCandidates()) {
+  // Lowest-priority user config overrides: DSH_HOME, then workspace. The
+  // package-bundled document is last. A live OpenCode config directory is
+  // never read.
+  for (const candidate of [...dshConfigCandidates(), ...workspaceConfigCandidates()]) {
+    if (candidate === path) continue;
     if (!existsSync(candidate)) continue;
-    try {
-      return { doc: parseJsonc(readFileSync(candidate, 'utf8')), source: candidate };
-    } catch (error) {
-      throw new Error('dsh-omo-slim: invalid JSON configuration at ' + candidate + ': ' + error.message);
+    // `oh-my-opencode-slim.*` files keep the upstream OMO vocabulary; the
+    // legacy `oh-my-dsh-slim.json` is already DSH-shaped.
+    if (/oh-my-opencode-slim\.jsonc?$/.test(candidate)) {
+      const translated = readOpenCodeCandidate(candidate);
+      return { doc: translated.doc, source: candidate, adapterWarnings: translated.warnings };
     }
+    return { doc: readJson(candidate), source: candidate };
   }
-  return { doc: {}, source: path ?? 'bundled defaults.json' };
+  const warnings = [];
+  const doc = translateOpenCodeDocument(readJsonc(BUNDLED_CONFIG_PATH), warnings);
+  return { doc, source: BUNDLED_CONFIG_PATH, adapterWarnings: warnings };
 }
 
 function selectPresetName(defaults, user) {
@@ -714,8 +798,8 @@ export function mountRoleRows(options = {}) {
  */
 export function loadConfig(ctx) {
   const defaults = readDefaults();
-  const { doc, source, profileId } = collectDocument(ctx);
-  const adapterWarnings = [];
+  const { doc, source, profileId, adapterWarnings: sourceWarnings = [] } = collectDocument(ctx);
+  const adapterWarnings = [...sourceWarnings];
   const engineConfig = toEngineConfig(defaults, doc, adapterWarnings);
   const compiled = compileDocument(engineConfig, {}, adapterWarnings);
   const roles = rolesFromRows(compiled.rows, compiled.config?.presets?.[engineConfig.preset]?.agents);
@@ -837,9 +921,11 @@ export function resetHookWarningsForTests() {
 export function hookGatingFor(ctx, document) {
   let gating;
   try {
-    const doc = document !== undefined
-      ? document
-      : (ctx === undefined ? {} : collectDocument(ctx).doc);
+    const collected = document === undefined && ctx !== undefined ? collectDocument(ctx) : undefined;
+    const doc = document !== undefined ? document : (collected?.doc ?? {});
+    for (const warning of collected?.adapterWarnings ?? []) {
+      ctx?.logger?.warn?.('dsh-omo-slim: ' + warning.path + ': ' + warning.message);
+    }
     gating = hookGating(doc);
   } catch {
     return hookGating({});

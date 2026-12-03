@@ -81,9 +81,11 @@ check(hostVerdict('0.2.3-rc.1').status === 'ok', 'gate admits the verified 0.2.3
 
 // --------------------------------------------------- published file surface
 const files = manifest.files ?? [];
-for (const required of ['lib', 'engine', 'preset', 'client', 'cordis.patch.yml', 'LICENSE']) {
+for (const required of ['lib', 'engine', 'preset', 'client', 'config', 'prompts', 'cordis.patch.yml', 'LICENSE']) {
   check(files.includes(required), `files[] ships ${required}`);
 }
+check(existsSync(join(root, 'config', 'bundled.jsonc')), 'config/bundled.jsonc is present');
+check(existsSync(join(root, 'prompts')), 'prompts/ is present');
 
 // ------------------------------------------------------------- layout state
 for (const file of ['agent.cordis.yml', 'preset.yml', 'config-loader.js', 'role-subagent.js']) {

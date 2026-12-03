@@ -1,0 +1,20 @@
+# dsh-omo-slim bundle patch (published package)
+#
+# Same declaration as the repository-root cordis.patch.yml. Exported package
+# subpaths keep non-client rows out of the host's client-package scan, while
+# the bare root companion declares the client once. When the package is
+# installed with (after publication by ninipa/dsh-omo-slim)
+#   dsh plugin --profile <non-desktop-profile> add dsh-omo-slim@0.1.0
+# Use the desktop plugin manager for desktop installs. Before publication,
+# use an explicitly reviewed commit, not a moving development branch.
+# The loader appends these rows and the preset mounts with the rest of the tree.
+#
+# test/package.test.mjs in the repository keeps this file and the repository
+# root copy in step.
+- insert:
+    - id: preset-dsh-omo-slim
+      name: 'dsh-omo-slim/preset'
+    - id: dsh-omo-slim-profiles
+      name: 'dsh-omo-slim/profile-registry'
+    - id: dsh-omo-slim
+      name: 'dsh-omo-slim'

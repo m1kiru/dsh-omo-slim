@@ -54,12 +54,29 @@ const js = (expression) => ({ __jsExpr: expression });
  * below is the compilePatch output; importing compilePatch here too would run
  * the engine a second time and let the two results drift.
  */
+// Verbatim optional routing section from upstream 0.5.3. Observer ships
+// disabled (message attachments cannot be forwarded to subagents yet), so the
+// section advertises a role only when the user re-enables it.
+const OBSERVER_ADVERTISEMENT = `@observer (subagent_observer)
+- Lane: Visual/media analysis isolated from orchestrator context
+- Role: Visual analysis specialist for images, screenshots, and diagrams
+- Permissions: read-only (glob, grep, read, read_image)
+- Stats: Saves main context tokens - Observer processes raw files, returns structured observations
+- Capabilities: Interprets images, screenshots, and diagrams via read_image; extracts UI elements, layouts, text, relationships
+- **Delegate when:** Need to analyze a multimedia file • Extract information from images
+- **Don't delegate when:** Plain text files that read can handle directly • Files that need editing afterward (need literal content from read)
+- **Rule of thumb:** Even if your model supports vision, delegate visual analysis to subagent_observer - it isolates large image bytes from your context window, returning only concise structured text.
+- **IMPORTANT:** When delegating to subagent_observer, always include the full file path in the prompt so it can read the file. Example: "Analyze the screenshot at /path/to/file.png - describe the UI elements and error messages."`;
+
 const roleRows = mountRoleRows().map((row) => {
   const roleId = row.config.definition.roleId;
   return {
     ...row,
     id: 'tool-subagent-' + roleId,
     name: here('roles.js'),
+    ...(roleId === 'observer'
+      ? { disabled: true, config: { ...row.config, definition: { ...row.config.definition, advertisement: OBSERVER_ADVERTISEMENT } } }
+      : {}),
   };
 });
 

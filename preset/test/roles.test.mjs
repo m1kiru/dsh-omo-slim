@@ -61,9 +61,9 @@ test('roster order, tools and default-disabled/protected sets', () => {
   assert.deepEqual(ROLE_TOOLS, {
     explorer: 'subagent_explorer', oracle: 'subagent_oracle', designer: 'subagent_designer',
     fixer: 'subagent_fixer', observer: 'subagent_observer',
-    'councillor-alpha': 'subagent_councillor-alpha',
-    'councillor-beta': 'subagent_councillor-beta',
-    'councillor-gamma': 'subagent_councillor-gamma', council: 'subagent_council',
+    'councillor-alpha': 'subagent_councillor_alpha',
+    'councillor-beta': 'subagent_councillor_beta',
+    'councillor-gamma': 'subagent_councillor_gamma', council: 'subagent_council',
   });
   assert.equal(ROLE_TOOLS.orchestrator, undefined);
   assert.deepEqual([...COUNCILLOR_ROLE_IDS], [...COUNCIL_SEATS]);
@@ -73,7 +73,7 @@ test('the bundled default config compiles the whole roster', () => {
   resetConfigForTests();
   const loaded = loadConfig();
   assert.deepEqual(Object.keys(loaded.roles).sort(), [
-    'orchestrator', 'explorer', 'oracle', 'designer', 'fixer', 'observer', 'councillor',
+    'orchestrator', 'explorer', 'oracle', 'designer', 'fixer', 'observer', 'council', 'councillor',
     ...COUNCILLOR_ROLE_IDS,
   ].sort());
   assert.equal(ROSTER.length, 8);
@@ -88,7 +88,7 @@ test('the bundled default config compiles the whole roster', () => {
   assert.deepEqual(Object.keys(loaded.roles.councillor.seats).sort(), [...COUNCILLOR_ROLE_IDS].sort());
   for (const seatId of COUNCILLOR_ROLE_IDS) assert.equal(loaded.roles[seatId].enabled, false);
   // Observer ships disabled: it is the one role without a tool.
-  assert.equal(loaded.roles.council, undefined);
+  assert.equal(loaded.roles.council.enabled, false);
   assert.deepEqual(councilSeats(loaded.roles), []);
   assert.equal(councilActive(loaded.roles), false);
 });

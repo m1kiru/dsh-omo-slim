@@ -22,11 +22,11 @@ import { readHostConfig } from '../lib/config-settings.js';
 import { compilePatch, resolveConfig as resolveEngineConfig, validateConfig as validateEngineConfig, parseJsonc } from '../engine/index.js';
 import { PERSONAS } from './personas.js';
 import {
-  COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, ROSTER,
+  COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, ROSTER, UPSTREAM_ROLE_IDS,
   isCouncilRoleId,
 } from './role-ids.js';
 
-export { COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, ROSTER, isCouncilRoleId };
+export { COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, ROSTER, UPSTREAM_ROLE_IDS, isCouncilRoleId };
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const USER_CONFIG_NAME = 'oh-my-dsh-slim.json';
@@ -109,8 +109,13 @@ function userConfigPath() {
   return undefined;
 }
 
+function profileSnapshotPath() {
+  const directory = process.env.OH_MY_DSH_SLIM_PROFILE_DIR;
+  return join(directory && directory.trim() !== '' ? directory : ROOT, PROFILE_SNAPSHOT_NAME);
+}
+
 function readProfileSnapshot() {
-  const path = join(ROOT, PROFILE_SNAPSHOT_NAME);
+  const path = profileSnapshotPath();
   if (!existsSync(path)) return undefined;
   return readJson(path);
 }
@@ -131,26 +136,34 @@ function collectDocument(ctx) {
     if (named === undefined) throw new Error('dsh-omo-slim: named profile unavailable: ' + namedId);
     return { doc: named, source: 'named profile: ' + namedId, profileId: namedId };
   }
+  const snapshot = readProfileSnapshot();
+  if (snapshot !== undefined) return { doc: snapshot, source: 'profile snapshot: ' + profileSnapshotPath() };
   const native = readHostConfig(ctx);
   if (native !== undefined) return { doc: native, source: 'DSH plugin settings: ' + SETTINGS_NS };
   const path = userConfigPath();
-  const snapshot = path === undefined ? readProfileSnapshot() : undefined;
-  if (snapshot !== undefined) return { doc: snapshot, source: 'profile snapshot: ' + join(ROOT, PROFILE_SNAPSHOT_NAME) };
   if (path !== undefined && existsSync(path)) return { doc: readJson(path), source: path };
   return { doc: {}, source: path ?? 'bundled defaults.json' };
 }
 
+function selectPresetName(defaults, user) {
+  const name = typeof user.preset === 'string' && user.preset.length > 0 ? user.preset : defaults.preset;
+  if (typeof user.preset === 'string' && user.preset.length > 0
+    && defaults.presets?.[name] === undefined && user.presets?.[name] === undefined) {
+    throw new Error('dsh-omo-slim: unknown preset "' + name + '"');
+  }
+  return name;
+}
+
 /** Flat role map of the selected preset from one document. */
-function presetRoles(doc, presetName) {
-  const selected = doc.presets?.[presetName];
-  const nested = selected?.agents;
-  const layered = {
-    ...(selected && typeof selected === 'object' && !Array.isArray(selected)
-      ? Object.fromEntries(Object.entries(selected).filter(([key]) => !['agents', 'extends', 'marketplace', 'description'].includes(key)))
-      : {}),
-    ...(nested && typeof nested === 'object' && !Array.isArray(nested) ? nested : {}),
-    ...(doc.roles ?? {}),
-  };
+function presetRoles(doc, presetName, { fallbackToDefault = false } = {}) {
+  const selected = doc.presets?.[presetName]
+    ?? (fallbackToDefault ? doc.presets?.[doc.preset] : undefined);
+  const flat = selected && typeof selected === 'object' && !Array.isArray(selected)
+    ? Object.fromEntries(Object.entries(selected).filter(([key]) => !['agents', 'extends', 'marketplace', 'description'].includes(key)))
+    : {};
+  // Compact roles replace legacy preset entries wholesale, matching the
+  // upstream adapter and the profile/settings writers.
+  const layered = { ...flat, ...(doc.roles ?? {}) };
   if (layered.orchestrator === undefined && doc.orchestrator !== undefined) layered.orchestrator = doc.orchestrator;
   return layered;
 }
@@ -161,42 +174,119 @@ function mergeEntry(base, override) {
   return { ...clone(base), ...clone(override) };
 }
 
+/** Roles force-disabled in this preset version, mirroring upstream. */
+const FORCE_DISABLED_ROLES = new Set(['observer']);
+
+/** Half-route notices already reported (loadConfig runs per delegated request). */
+const halfRouteWarnings = new Set();
+
+function warnHalfRoute(roleId, hasProvider) {
+  if (halfRouteWarnings.has(roleId)) return;
+  halfRouteWarnings.add(roleId);
+  process.stderr.write(
+    'dsh-omo-slim: role "' + roleId + '" configures only ' + (hasProvider ? 'provider' : 'model') +
+    '; a model route needs both halves — inheriting the session model instead' + String.fromCharCode(10),
+  );
+}
+
+/**
+ * Fold one role's layers the way upstream does: runtime knobs, then the shipped
+ * default, then the selected user entry, then `advanced.roles`. `deny` unions
+ * across every layer so a later layer can only add restrictions; `mcps` falls
+ * back to the shipped list unless a layer names its own. A half route is dropped
+ * (a route is provider AND model, or neither) and the role inherits the session
+ * model. `observer` is force-disabled in this version.
+ * @param {string} roleId
+ * @param {Record<string, unknown>|undefined} base
+ * @param {Record<string, unknown>|undefined} override
+ * @param {Record<string, unknown>|undefined} advanced
+ * @returns {Record<string, unknown>}
+ */
+function foldRole(roleId, base, override, advanced) {
+  const deny = [...new Set([
+    ...(base?.deny ?? []),
+    ...(override?.deny ?? []),
+    ...(advanced?.deny ?? []),
+  ])];
+  const merged = {
+    ...clone(RUNTIME_DEFAULTS[roleId]),
+    ...clone(base),
+    ...(clone(override) ?? {}),
+    ...(clone(advanced) ?? {}),
+    ...(override?.mcps === undefined && advanced?.mcps === undefined && base?.mcps !== undefined ? { mcps: [...base.mcps] } : {}),
+    ...(deny.length > 0 ? { deny } : {}),
+  };
+  // An empty tools list means the same as "not configured" (deny-only); an
+  // allow list is exhaustive once present, so an accidental [] must not become
+  // "allow nothing".
+  if (Array.isArray(merged.tools) && merged.tools.length === 0) delete merged.tools;
+  const routeProvider = typeof merged.provider === 'string' && merged.provider !== '';
+  const routeModel = typeof merged.model === 'string' && merged.model !== '';
+  if (routeProvider !== routeModel) warnHalfRoute(roleId, routeProvider);
+  if (!routeProvider || !routeModel) {
+    delete merged.provider;
+    delete merged.model;
+  }
+  if (merged.enabled === undefined) merged.enabled = true;
+  if (FORCE_DISABLED_ROLES.has(roleId)) {
+    if (merged.enabled === true) {
+      process.stderr.write(
+        'dsh-omo-slim: role "' + roleId + '" is force-disabled in this preset version (message attachments cannot be forwarded to subagents yet); ignoring enabled:true' + String.fromCharCode(10),
+      );
+    }
+    merged.enabled = false;
+  }
+  return merged;
+}
+
 /**
  * Fold the bundled defaults and the winning document into the engine's shape.
  * Arrays replace whole, like the engine's own merge.
  */
 function toEngineConfig(defaults, user) {
-  const presetName = typeof user.preset === 'string' && user.preset.length > 0
-    ? user.preset
-    : typeof defaults.preset === 'string' && defaults.preset.length > 0
-      ? defaults.preset
-      : 'omo-slim';
-  const defaultRoles = presetRoles(defaults, presetName);
+  const presetName = selectPresetName(defaults, user);
+  // A named preset that neither the bundle nor the document defines is a typo,
+  // not a request to fall back: upstream rejects it and the settings card
+  // surfaces the same error, so the adapter does too.
+  if (typeof user.preset === 'string' && user.preset.length > 0
+    && defaults.presets?.[user.preset] === undefined && user.presets?.[user.preset] === undefined) {
+    throw new Error('dsh-omo-slim: unknown preset "' + user.preset + '"');
+  }
+  const defaultRoles = presetRoles(defaults, presetName, { fallbackToDefault: true });
   const userRoles = presetRoles(user, presetName);
+  const advancedRoles = user.advanced?.roles ?? {};
   // Seat selection and the synthesizer are derived: a bundled `enabled: false`
   // is a display default, not a user decision, so it must not beat
   // council.seats / seat overrides. Only an explicit user entry keeps it.
-  const derivedRoles = new Set([...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID]);
+  const derivedRoles = new Set(COUNCILLOR_ROLE_IDS);
+
+  const mcpServers = { ...(defaults.mcpServers ?? {}), ...(user.mcpServers ?? {}) };
+  for (const [name, server] of Object.entries(mcpServers)) validateServer(name, server);
 
   /** @type {Record<string, Record<string, unknown>>} */
   const agents = {};
+  /** @type {Record<string, Record<string, unknown>>} */
+  const rawAgents = {};
   for (const roleId of ROSTER) {
-    const base = mergeEntry(RUNTIME_DEFAULTS[roleId], defaultRoles[roleId]);
-    const entry = mergeEntry(base, userRoles[roleId]);
+    const entry = foldRole(roleId, defaultRoles[roleId], userRoles[roleId], advancedRoles[roleId]);
+    if (roleId === 'orchestrator' && entry.mcps === undefined) entry.mcps = [];
+    validateRole(roleId, entry, mcpServers);
     if (derivedRoles.has(roleId) && userRoles[roleId]?.enabled === undefined) delete entry.enabled;
     if (Object.keys(entry).length === 0) continue;
+    rawAgents[roleId] = entry;
     agents[roleId] = toAgent(entry);
   }
   // A single councillor entry is the upstream shape; seats inherit it unless
   // the document configures a seat directly.
-  const councillor = agents.councillor;
-  if (councillor !== undefined) {
-    for (const seatRoleId of COUNCILLOR_ROLE_IDS) {
-      const seatEntry = userRoles[seatRoleId] ?? defaultRoles[seatRoleId];
-      agents[seatRoleId] = seatEntry === undefined
-        ? clone(councillor)
-        : toAgent(mergeEntry(mergeEntry(RUNTIME_DEFAULTS[seatRoleId], councillor), seatEntry));
-    }
+  const councillor = rawAgents.councillor;
+  for (const seatRoleId of COUNCILLOR_ROLE_IDS) {
+    const seatEntry = userRoles[seatRoleId] ?? defaultRoles[seatRoleId];
+    const advancedSeat = advancedRoles[seatRoleId];
+    const entry = foldRole(seatRoleId, councillor ?? RUNTIME_DEFAULTS[seatRoleId], seatEntry, advancedSeat);
+    entry.mcps ??= [];
+    validateRole(seatRoleId, entry, mcpServers);
+    if (userRoles[seatRoleId]?.enabled === undefined && seatEntry?.enabled === undefined) delete entry.enabled;
+    agents[seatRoleId] = toAgent(entry);
   }
 
   /** @type {Record<string, unknown>} */
@@ -214,9 +304,6 @@ function toEngineConfig(defaults, user) {
   const disabledAgents = Array.isArray(user.disabled_agents)
     ? user.disabled_agents.filter((entry) => typeof entry === 'string')
     : [];
-
-  const mcpServers = { ...(defaults.mcpServers ?? {}), ...(user.mcpServers ?? {}) };
-  for (const [name, server] of Object.entries(mcpServers)) validateServer(name, server);
 
   return {
     preset: presetName,
@@ -247,6 +334,29 @@ function assertValidConfig(config) {
   return validation;
 }
 
+function validateRole(roleId, role, servers) {
+  if (!role || typeof role !== 'object' || Array.isArray(role)) {
+    throw new Error('dsh-omo-slim: role "' + roleId + '" must be an object');
+  }
+  if (isCouncilRoleId(roleId) && Array.isArray(role.mcps) && role.mcps.length > 0) {
+    throw new Error('dsh-omo-slim: ' + roleId + '.mcps is not supported: council roles cannot mount MCP tools');
+  }
+  if (role.personaAppend !== undefined && typeof role.personaAppend !== 'string') {
+    throw new Error('dsh-omo-slim: ' + roleId + '.personaAppend must be a string');
+  }
+  if (typeof role.personaAppend === 'string') {
+    if (role.personaAppend.length > 8000) {
+      throw new Error('dsh-omo-slim: ' + roleId + '.personaAppend must be at most 8000 characters');
+    }
+    if (role.personaAppend.includes('{{')) {
+      throw new Error('dsh-omo-slim: ' + roleId + '.personaAppend must not contain {{...}}: role persona text is rendered literally');
+    }
+  }
+  if (role.mcps !== undefined && (!Array.isArray(role.mcps) || role.mcps.some((name) => typeof name !== 'string' || !servers[name]))) {
+    throw new Error('dsh-omo-slim: ' + roleId + '.mcps references an unknown MCP server');
+  }
+}
+
 function validateServer(name, server) {
   if (!SERVER_NAME_PATTERN.test(name)) throw new Error('dsh-omo-slim: invalid MCP server name "' + name + '"');
   if (!server || typeof server !== 'object' || !['stdio', 'streamable-http'].includes(server.transport)) {
@@ -267,10 +377,21 @@ function compileDocument(engineConfig, options = {}) {
     const detail = resolved.errors.map((issue) => `${issue.path || '<root>'}: ${issue.message}`).join('; ');
     throw new Error('dsh-omo-slim: invalid configuration: ' + detail);
   }
-  const rows = compilePatch(resolved.resolvedConfig, {
-    effectiveAgents: resolved.effectiveAgents,
+  const activeSeatIds = COUNCILLOR_ROLE_IDS
+    .filter((roleId) => resolved.effectiveAgents[roleId]?.enabled === true)
+    .map((roleId) => roleId.replace(/^councillor-/, ''));
+  const compileConfig = activeSeatIds.length >= MIN_COUNCIL_SEATS
+    ? { ...resolved.resolvedConfig, council: { seats: activeSeatIds.map((id) => ({ id })) } }
+    : resolved.resolvedConfig;
+  const rows = compilePatch(compileConfig, {
+    effectiveAgents: {
+      ...resolved.effectiveAgents,
+      ...(activeSeatIds.length >= MIN_COUNCIL_SEATS ? {
+        council: { ...(resolved.effectiveAgents.council ?? {}), enabled: true },
+      } : {}),
+    },
     personas: PERSONAS,
-    presetId: 'omo-slim',
+    presetId: 'my-dsh-normal',
     presetName: 'OMO Slim',
     rolePluginName: options.rolePluginName,
     modelMaxTokens: options.modelMaxTokens,
@@ -286,7 +407,7 @@ function compileDocument(engineConfig, options = {}) {
 }
 
 /** The role map in the vocabulary the other preset rows consume. */
-function rolesFromRows(rows) {
+function rolesFromRows(rows, rawAgents = {}) {
   /** @type {Record<string, Record<string, unknown>>} */
   const roles = {};
   /** @type {Record<string, Record<string, unknown>>} */
@@ -295,8 +416,10 @@ function rolesFromRows(rows) {
     const cfg = row.config ?? {};
     const [provider, ...modelParts] = typeof cfg.model === 'string' ? cfg.model.split('/') : [];
     const model = modelParts.join('/');
+    const raw = rawAgents[row.id] ?? {};
     const role = {
       enabled: row.disabled !== true,
+      ...(typeof raw.personaAppend === 'string' ? { personaAppend: raw.personaAppend } : {}),
       ...(provider ? { provider } : {}),
       ...(model ? { model } : {}),
       ...(typeof cfg.variant === 'string' ? { variant: cfg.variant } : {}),
@@ -305,12 +428,13 @@ function rolesFromRows(rows) {
       ...(typeof cfg.maxTokens === 'number' ? { maxTokens: cfg.maxTokens } : {}),
       ...(Array.isArray(cfg.tools) ? { tools: [...cfg.tools] } : {}),
       ...(Array.isArray(cfg.deny) ? { deny: [...cfg.deny] } : {}),
-      ...(Array.isArray(cfg.mcps) ? { mcps: [...cfg.mcps] } : {}),
+      ...(Array.isArray(cfg.mcps) ? { mcps: [...cfg.mcps] } : Array.isArray(raw.mcps) ? { mcps: [...raw.mcps] } : {}),
       ...(Array.isArray(cfg.skills) ? { skills: [...cfg.skills] } : {}),
-      ...(typeof cfg.personaAppend === 'string' ? { personaAppend: cfg.personaAppend } : {}),
-      persona: typeof cfg.persona === 'string' ? cfg.persona : null,
-      definition: cfg.definition,
     };
+    Object.defineProperties(role, {
+      persona: { value: typeof cfg.persona === 'string' ? cfg.persona : null, enumerable: false },
+      definition: { value: cfg.definition, enumerable: false },
+    });
     roles[row.id] = role;
     if (COUNCILLOR_ROLE_IDS.includes(row.id)) seats[row.id] = role;
   }
@@ -324,6 +448,14 @@ function rolesFromRows(rows) {
       ...seats[activeSeat],
       enabled: COUNCILLOR_ROLE_IDS.some((roleId) => seats[roleId]?.enabled === true),
       seats: { ...seats },
+    };
+  }
+  if (!roles.council) {
+    const rawCouncil = rawAgents.council ?? {};
+    roles.council = {
+      enabled: false,
+      ...(Array.isArray(rawCouncil.mcps) ? { mcps: [...rawCouncil.mcps] } : {}),
+      ...(typeof rawCouncil.personaAppend === 'string' ? { personaAppend: rawCouncil.personaAppend } : {}),
     };
   }
   return roles;
@@ -352,7 +484,7 @@ export function resolveConfig(rawText) {
  */
 export function mountRoleRows(options = {}) {
   const defaults = readDefaults();
-  const engineConfig = toEngineConfig(defaults, { preset: 'omo-slim' });
+  const engineConfig = toEngineConfig(defaults, { preset: defaults.preset });
   engineConfig.council = {
     seats: COUNCILLOR_ROLE_IDS.map((roleId) => ({ id: roleId.replace(/^councillor-/, '') })),
   };
@@ -372,19 +504,32 @@ export function loadConfig(ctx) {
   const { doc, source, profileId } = collectDocument(ctx);
   const engineConfig = toEngineConfig(defaults, doc);
   const compiled = compileDocument(engineConfig);
-  const roles = rolesFromRows(compiled.rows);
-  return freeze({
+  const roles = rolesFromRows(compiled.rows, compiled.config?.presets?.[engineConfig.preset]?.agents);
+  // The orchestrator is not a mounted role row; its effective document is the
+  // shipped preset entry overlaid by the user's entry, exactly like upstream.
+  // Deriving it from the compiled row would leak engine-only defaults
+  // (`skills: ["*"]`, the runtime temperature floor) into the public shape.
+  const orchestrator = {
+    ...clone(presetRoles(defaults, engineConfig.preset, { fallbackToDefault: true }).orchestrator ?? {}),
+    ...clone(presetRoles(doc, engineConfig.preset).orchestrator ?? {}),
+  };
+  const document = {
     source,
     preset: engineConfig.preset,
     profileId,
-    config: compiled.config,
-    effectiveAgents: compiled.effectiveAgents,
-    warnings: compiled.warnings,
     servers: clone(compiled.config.mcpServers ?? {}),
-    rows: compiled.rows,
     roles,
-    orchestrator: { ...(roles.orchestrator ?? {}) },
+    orchestrator,
+  };
+  // Detailed compiler diagnostics and row data remain available to the preset
+  // internals without changing the historical public config shape.
+  Object.defineProperties(document, {
+    config: { value: compiled.config, enumerable: false },
+    effectiveAgents: { value: compiled.effectiveAgents, enumerable: false },
+    warnings: { value: compiled.warnings, enumerable: false },
+    rows: { value: compiled.rows, enumerable: false },
   });
+  return freeze(document);
 }
 
 /**

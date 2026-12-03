@@ -46,7 +46,9 @@ export const UPSTREAM_ROLE_IDS = Object.freeze(BASE_ROLE_IDS.filter((roleId) => 
  * synthesizer to `subagent_council`.
  */
 export const ROLE_TOOLS = Object.freeze(Object.fromEntries(
-  ROLE_IDS.map((roleId) => [roleId, `subagent_${roleId}`]),
+  ROLE_IDS.map((roleId) => [roleId, COUNCILLOR_ROLE_IDS.includes(roleId)
+    ? `subagent_councillor_${roleId.slice('councillor-'.length)}`
+    : `subagent_${roleId}`]),
 ));
 
 export const DEFAULT_DISABLED = Object.freeze(['observer']);

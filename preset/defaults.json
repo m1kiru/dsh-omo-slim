@@ -1,5 +1,5 @@
 {
-  "preset": "omo-slim",
+  "preset": "my-dsh-normal",
   "mcpServers": {
     "context7": {
       "transport": "streamable-http",
@@ -11,13 +11,10 @@
     }
   },
   "presets": {
-    "omo-slim": {
+    "my-dsh-normal": {
       "orchestrator": {
         "effort": "max",
-        "mcps": [
-          "*",
-          "!context7"
-        ]
+        "mcps": []
       },
       "explorer": {
         "enabled": true,
@@ -31,10 +28,7 @@
           "todo_write",
           "ask_user_question"
         ],
-        "mcps": [
-          "context7",
-          "gh_grep"
-        ]
+        "mcps": []
       },
       "oracle": {
         "enabled": true,

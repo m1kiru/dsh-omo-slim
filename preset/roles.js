@@ -40,35 +40,35 @@ export const ROLE_TABLE = Object.freeze({
     roleId: 'explorer',
     toolName: 'subagent_explorer',
     title: 'explorer',
-    description: 'Read-only codebase recon, parallel searches, official docs, current APIs and tricky bugs. Do known-file reads and use facts already in context directly.',
+    description: "Fast codebase search and pattern matching. Use for finding files, locating code patterns, and answering 'where is X?' questions.",
   }),
   oracle: Object.freeze({
     roleId: 'oracle',
     toolName: 'subagent_oracle',
     title: 'oracle',
-    description: 'Escalate major architecture, high-risk trade-offs, simplification, or debugging after two failed fixes. Not for routine verification.',
+    description: 'Strategic technical advisor. Use for architecture decisions, complex debugging, code review, simplification, and engineering guidance.',
   }),
   designer: Object.freeze({
     roleId: 'designer',
     toolName: 'subagent_designer',
     title: 'designer',
-    description: 'Delegate all UI/UX: layout, hierarchy, motion, styling and responsive behavior. Review user-facing copy separately without changing visuals.',
+    description: 'UI/UX design, review, and implementation. Use for styling, responsive design, component architecture and visual polish.',
   }),
   fixer: Object.freeze({
     roleId: 'fixer',
     toolName: 'subagent_fixer',
     title: 'fixer',
-    description: 'Use for bounded multi-file or mechanical edits. Not for investigation, design judgment, small clear fixes, or context-heavy writing.',
+    description: 'Fast implementation specialist. Receives complete context and task spec, executes code changes efficiently.',
   }),
   observer: Object.freeze({
     roleId: 'observer',
     toolName: 'subagent_observer',
     title: 'observer',
-    description: 'Analyze images, PDFs or diagrams, not plain text. Send the full file path and goal; requires a vision-capable model.',
+    description: 'Visual analysis. Use for interpreting images, screenshots, and diagrams - extracts structured observations without loading raw files into main context. Requires a vision-capable model.',
   }),
   'councillor-alpha': Object.freeze({
     roleId: 'councillor-alpha',
-    toolName: 'subagent_councillor-alpha',
+    toolName: 'subagent_councillor_alpha',
     title: 'councillor-alpha',
     seatName: 'alpha',
     // Permission ceiling: the user may narrow this list but never widen it.
@@ -77,7 +77,7 @@ export const ROLE_TABLE = Object.freeze({
   }),
   'councillor-beta': Object.freeze({
     roleId: 'councillor-beta',
-    toolName: 'subagent_councillor-beta',
+    toolName: 'subagent_councillor_beta',
     title: 'councillor-beta',
     seatName: 'beta',
     fixedAllow: Object.freeze(['read', 'glob', 'grep']),
@@ -85,7 +85,7 @@ export const ROLE_TABLE = Object.freeze({
   }),
   'councillor-gamma': Object.freeze({
     roleId: 'councillor-gamma',
-    toolName: 'subagent_councillor-gamma',
+    toolName: 'subagent_councillor_gamma',
     title: 'councillor-gamma',
     seatName: 'gamma',
     fixedAllow: Object.freeze(['read', 'glob', 'grep']),
@@ -305,10 +305,19 @@ export function resolveRole(config, ctx) {
   }
 
   // A route is provider AND model, or neither. `definition.route` is the
-  // compiled route; `inheritModelFrom: 'session'` compiles to no route, so the
+  // compiled route; a role resolved from the effective config alone (the card,
+  // the settings report, tests) has the route on its live role entry. A half
+  // route is dropped in both directions: pairing the host's other half would
+  // cross providers. `inheritModelFrom: 'session'` compiles to no route, so the
   // child follows the delegating session and subagent-roles re-reads it.
-  const route = definition.route;
   const inherited = definition.inheritModelFrom;
+  let route = definition.route;
+  if (route === undefined && text(live.provider) && text(live.model)) {
+    route = { provider: live.provider, model: live.model };
+  }
+  if (inherited === 'session' || route === undefined || !text(route.provider) || !text(route.model)) {
+    route = undefined;
+  }
   const agentOptions = {};
   if (route !== undefined && inherited !== 'session') {
     agentOptions.provider = route.provider;
@@ -330,7 +339,15 @@ export function resolveRole(config, ctx) {
     live.personaAppend ?? config.personaAppend,
     undefined,
   );
-  const roleConfig = { ...live, tools: config.tools, deny: config.deny, mcps: config.mcps };
+  // Row-level settings are the definition's, but a caller that passes only a
+  // definition (tests, previews) must keep the shipped role settings: an
+  // explicit `undefined` would clobber the effective config's deny/tools list.
+  const roleConfig = {
+    ...live,
+    ...(config.tools === undefined ? {} : { tools: config.tools }),
+    ...(config.deny === undefined ? {} : { deny: config.deny }),
+    ...(config.mcps === undefined ? {} : { mcps: config.mcps }),
+  };
   const toolFilter = effectiveRoleFilter(row.roleId, roleConfig, definition);
   return {
     row,

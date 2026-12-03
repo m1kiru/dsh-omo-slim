@@ -248,7 +248,7 @@ async function requestConfig(ctx, payload, resolved) {
   // An explicit cap on an already-mounted pinned route still has to respect the
   // model's declared default; the first request of a session never takes the
   // reroute branch, so it needs its own (silent, fail-open) lookup.
-  const capInfo = !following && !changed && typeof configured.maxTokens === 'number' && info === undefined
+  const capInfo = !following && typeof configured.maxTokens === 'number' && info === undefined
     ? await resolveRoute(ctx, target, facts, true)
     : info;
   const patch = {};

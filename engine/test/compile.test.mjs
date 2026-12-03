@@ -87,6 +87,12 @@ test('temperature, effort and maxTokens are forwarded', () => {
   assert.equal(row.maxTokens, 4096);
 });
 
+test('maxTokens without model metadata is preserved without an invented fallback clamp', () => {
+  const rows = compilePatch({ agents: { oracle: { model: 'a/b', maxTokens: 100000 } } });
+  assert.equal(byId(rows).oracle.config.maxTokens, 100000);
+  assert.equal(rows.warnings.some((w) => /clamped/.test(w.message)), false);
+});
+
 test('maxTokens above the model limit is clamped with a warning', () => {
   const rows = compilePatch(
     { agents: { oracle: { model: 'a/b', maxTokens: 100000 } } },

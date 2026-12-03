@@ -39,21 +39,22 @@ export function matchesCouncilTrigger(text) {
  * @param seats - role ids of the seats whose tools are actually mounted.
  */
 export function councilModeText(seats) {
-  const roster = seats.map((roleId) => {
-    const row = ROLE_TABLE[roleId];
-    return '- ' + row.seatName + ': ' + row.toolName;
-  }).join('\n');
+  const list = seats.map((roleId) => ROLE_TABLE[roleId].seatName + ' (' + ROLE_TABLE[roleId].toolName + ')').join(', ');
   return `## Council Mode
+Enabled council seats: ${list}
+The council has a synthesis-only agent: ${COUNCIL_TOOL_NAME}
 
-When the conversation calls for multi-model consensus, run this procedure:
-1. Embed a brief summary of needed context into each seat prompt (seats receive only their prompt). Councillors are read-only over the codebase and have no network access; for codebase questions let them read the code themselves instead of pre-digesting it.
-2. Dispatch the question to every seat in the council roster in parallel — one call per seat tool, in ONE assistant message; seats run their own preset models.
-3. Collect all responses; retry an empty seat once; mark failed seats; do not wait on stragglers.
-4. Call ${COUNCIL_TOOL_NAME} (agent='council', description='Council synthesis') with the question plus a final 'Seats: <id, id>' line listing each seat and its returned sessionID; the harness attaches their responses — do not paste them.
-5. Present the council report verbatim: keep the Council Response / Per-Councillor Details / Council Summary sections and the consensus level intact; do not summarize, reorder, or drop the per-councillor details. Use seat names; optionally add one line mapping seats to models.
+Use this procedure ONLY when the user explicitly asks for a council, a multi-model review, or multiple independent opinions (e.g. "用 council", "议会", "多模型评审", "让几个模型分别看"). Do not use it for ordinary questions, single-fact lookups, or when the user says not to use it. When the user names specific seats, dispatch only those.
 
-## Council roster
-${roster}
+Procedure:
+1. For codebase questions, let the councillors read the code themselves. Do not dispatch separate exploration lanes first unless the material is external (PR, URL, issue, external docs) or otherwise unavailable to the seats; in that case fetch and summarize it yourself and put it in their prompts. Councillors are read-only over the codebase and have no network access.
+2. Dispatch the same complete question and context to every selected councillor in ONE assistant message, in parallel. Do not split the dispatches across steps. Give each a self-contained prompt; optionally add seat-specific focus.
+3. Wait until every councillor has settled. Do not call ${COUNCIL_TOOL_NAME} before that. If a seat fails or returns no closing message, retry that seat once with the same prompt; if it still fails, carry its failure status into the synthesis.
+4. Call ${COUNCIL_TOOL_NAME} with the original question, the expected seat list, and every seat's raw closing message (or failure status), labeled by seat name. Do not paraphrase or filter the replies.
+5. Present the council report from ${COUNCIL_TOOL_NAME} as the final answer, verbatim: keep the Council Response / Per-Councillor Details / Council Summary sections and the consensus level intact; do not summarize, reorder, or drop the per-councillor details. Use seat names; optionally add one line mapping seats to models.
+
+When enabled, seat tools are:
+${seats.map((roleId) => '- ' + ROLE_TABLE[roleId].seatName + ': ' + ROLE_TABLE[roleId].toolName).join('\n')}
 
 If fewer than two seats return usable answers, present the result as a single view, not a consensus.`;
 }

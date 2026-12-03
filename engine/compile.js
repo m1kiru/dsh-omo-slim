@@ -37,7 +37,13 @@ export const PROTECTED_ROLES = Object.freeze(['orchestrator', 'councillor']);
 /** Plugin name every emitted row mounts. Overridable via opts.rolePluginName. */
 export const DEFAULT_ROLE_PLUGIN = 'dsh-omo-slim/roles';
 
-/** Output cap used when the host did not disclose a smaller model limit. */
+/**
+ * Historical fallback output cap. No longer applied by the compiler: a role cap
+ * is only clamped to a limit the host disclosed for that exact route
+ * (`opts.modelMaxTokens`), because an unlisted model's real limit is unknown and
+ * an invented default silently truncated output. Kept exported for callers that
+ * need the old reference value.
+ */
 export const DEFAULT_MAX_TOKENS = 8192;
 
 /**
@@ -415,9 +421,9 @@ function resolveMaxTokens(agentConfig, route, opts, roleId, warnings) {
 
   const limits = isPlainObject(opts.modelMaxTokens) ? opts.modelMaxTokens : {};
   const key = route !== null ? `${route.provider}/${route.model}` : undefined;
-  const limit = key !== undefined && typeof limits[key] === 'number' ? limits[key] : DEFAULT_MAX_TOKENS;
+  const limit = key !== undefined && typeof limits[key] === 'number' ? limits[key] : undefined;
 
-  if (raw > limit) {
+  if (limit !== undefined && raw > limit) {
     warnings.push({
       path: `agents.${roleId}.maxTokens`,
       message: `clamped from ${raw} to the model limit ${limit}`,

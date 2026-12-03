@@ -390,6 +390,7 @@ function toEngineConfig(defaults, user) {
     preset: presetName,
     presets: { [presetName]: { agents } },
     mcpServers: clone(mcpServers),
+    ...(Array.isArray(user.disabled_hooks) ? { disabled_hooks: [...user.disabled_hooks] } : {}),
     ...(Object.keys(council).length > 0 ? { council } : {}),
     ...(disabledAgents.length > 0 ? { disabled_agents: disabledAgents } : {}),
   };
@@ -635,6 +636,97 @@ export function councilSeats(roles) {
  */
 export function councilActive(roles) {
   return councilSeats(roles).length >= MIN_COUNCIL_SEATS;
+}
+
+// ------------------------------------------------------------ hook gating
+/**
+ * Hooks this port implements. Every other `disabled_hooks` value is a real
+ * upstream hook name that has no DSH port yet: disabling it is honest (there is
+ * nothing to turn off) and the user is told so once per name.
+ */
+export const IMPLEMENTED_HOOKS = Object.freeze(['phase-reminder', 'tool-loop-guard', 'council-inject']);
+
+/** Hook name -> the preset row that carries it. */
+export const HOOK_ROWS = Object.freeze({
+  'phase-reminder': 'phase-reminder',
+  'tool-loop-guard': 'tool-loop-guard',
+});
+
+/**
+ * Resolve `disabled_hooks` into what the mounting layer must change. Pure.
+ * `council-inject` keeps the council rows and suppresses only the section.
+ * @param {Record<string, unknown>} [document]
+ * @returns {{disabledRows: Set<string>, councilDisabled: boolean, unimplemented: string[]}}
+ */
+export function hookGating(document) {
+  const disabled = Array.isArray(document?.disabled_hooks)
+    ? [...new Set(document.disabled_hooks.filter((entry) => typeof entry === 'string'))]
+    : [];
+  const set = new Set(disabled);
+  return {
+    disabledRows: new Set(Object.keys(HOOK_ROWS).filter((hook) => set.has(hook)).map((hook) => HOOK_ROWS[hook])),
+    councilDisabled: set.has('council-inject'),
+    unimplemented: disabled.filter((hook) => !IMPLEMENTED_HOOKS.includes(hook)),
+  };
+}
+
+/** Unimplemented-hook notices already printed (mount runs per composition). */
+const unimplementedHookWarned = new Set();
+
+/** Reset the one-time notice ledger (tests). */
+export function resetHookWarningsForTests() {
+  unimplementedHookWarned.clear();
+}
+
+/**
+ * Gating for the configuration `ctx` resolves to. A broken configuration never
+ * blocks mounting here: the rows that read the config report the error.
+ * @param {object} [ctx]
+ * @param {Record<string, unknown>} [document] - explicit document (a named
+ *   profile) instead of the one `ctx` resolves to.
+ * @returns {ReturnType<typeof hookGating>}
+ */
+export function hookGatingFor(ctx, document) {
+  let gating;
+  try {
+    const doc = document !== undefined
+      ? document
+      : (ctx === undefined ? {} : collectDocument(ctx).doc);
+    gating = hookGating(doc);
+  } catch {
+    return hookGating({});
+  }
+  for (const hook of gating.unimplemented) {
+    if (unimplementedHookWarned.has(hook)) continue;
+    unimplementedHookWarned.add(hook);
+    ctx?.logger?.warn?.('dsh-omo-slim: hook ' + hook + ' not implemented in DSH port v1');
+  }
+  return gating;
+}
+
+/**
+ * Drop the rows a disabled hook owns, and tell council-mode to stay silent for
+ * `council-inject`. Group children are filtered too.
+ * @param {ReadonlyArray<Record<string, unknown>>} rows
+ * @param {ReturnType<typeof hookGating>} gating
+ * @returns {Array<Record<string, unknown>>}
+ */
+export function applyHookGating(rows, gating) {
+  const out = [];
+  for (const row of rows ?? []) {
+    if (row === null || typeof row !== 'object') {
+      out.push(row);
+      continue;
+    }
+    if (gating.disabledRows.has(row.id)) continue;
+    let next = row;
+    if (row.group && Array.isArray(row.config)) next = { ...next, config: applyHookGating(row.config, gating) };
+    if (next.id === 'council-mode' && gating.councilDisabled) {
+      next = { ...next, config: { ...(next.config ?? {}), disabledHooks: ['council-inject'] } };
+    }
+    out.push(next);
+  }
+  return out;
 }
 
 /** Validate one configuration document before it is written (used by the card). */

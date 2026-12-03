@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { hostBaseUrl } from './bridge.js';
 import { assertNativePresetRegistry } from '../lib/host-version.js';
 import { PERSONAS } from './personas.js';
-import { mountRoleRows } from './config.js';
+import { mountRoleRows, applyHookGating, hookGatingFor } from './config.js';
 //
 // This module IS the preset. DSH 0.2.0 replaced directory agent presets
 // ($DSH_HOME/.agent-presets/<name>) with declarative rows, and a plugin bundle
@@ -178,7 +178,17 @@ export const plugins = [
       { id: 'subagent-result', name: here('subagent-result.js') },
       { id: 'subagent-roles', name: here('subagent-roles.js') },
       { id: 'early-close-context', name: here('early-close-context.js') },
+      // Behavioral hooks: the phase procedure section and the repeated-call
+      // guard. Both are local rows (no host resolution); disabled_hooks can
+      // drop them in resolvedDefinition().
+      //
+      // The loop guard sits after sandbox-strip on purpose: a `tools/post-execute`
+      // listener that returns a content decision consumes the cordis waterfall,
+      // so the strip note must be allowed to win. The guard's warning is only
+      // an extra nudge; its block decision is unaffected.
+      { id: 'phase-reminder', name: here('phase-reminder.js') },
       { id: 'sandbox-strip', name: here('sandbox-strip.js') },
+      { id: 'tool-loop-guard', name: here('tool-loop-guard.js') },
     ],
   },
   { id: 'role-mcp', name: here('role-mcp.js') },
@@ -338,10 +348,14 @@ function withHostPlanSection(rows, section) {
  * A row the host no longer ships is dropped instead of taking the whole entry
  * down with it (see HOST_DECIDED_ROWS): issue #10 was one retired subpath
  * export unmounting all six roles.
+ * @param ctx - the row context.
+ * @param [document] - a named profile's own configuration document; the gate
+ *   must read that profile's `disabled_hooks`, not the active session's.
  */
-export function resolvedDefinition(ctx) {
+export function resolvedDefinition(ctx, document) {
+  const gated = applyHookGating(plugins, hookGatingFor(ctx, document));
   const base = ctx.loader?.config?.bareModuleBaseUrl ?? hostBaseUrl() ?? ctx.loader?.ctx?.baseUrl;
-  if (!base) return definition;
+  if (!base) return { ...definition, plugins: gated };
   const requireHost = createRequire(base);
   const host = hostBasePatch(base);
   const section = host?.section;
@@ -381,7 +395,7 @@ export function resolvedDefinition(ctx) {
     }
     return out;
   };
-  return { ...definition, plugins: withHostPlanSection(resolveRows(plugins), section) };
+  return { ...definition, plugins: withHostPlanSection(resolveRows(gated), section) };
 }
 
 /**

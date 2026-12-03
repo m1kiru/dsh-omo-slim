@@ -78,6 +78,7 @@ function visibleSeats(ctx, context, seats) {
 /** Cordis entry point: one section registration per preset composition. */
 export async function apply(ctx, config = {}) {
   bindProfileContext(ctx, config.profileId);
+  if (config.disabledHooks?.includes('council-inject')) return;
   // One line per reason: a council that is configured active but unusable must
   // be visible in the host log, not look identical to "not enabled".
   const warned = new Set();

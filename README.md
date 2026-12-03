@@ -1,52 +1,214 @@
 # dsh-omo-slim
 
-oh-my-opencode-slim-style specialist subagent delegation preset for DeepSeek
-Harness (DSH): a declarative agent preset with an orchestrator, six specialist
-roles and a three-seat council, background-first delegation and JSON-driven
-configuration.
+A specialist subagent delegation preset for DeepSeek Harness (DSH), ported from
+[oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim). One
+orchestrator delegates to six specialist roles plus a three-seat council;
+delegation is background-first, and the whole role surface is driven by JSON
+configuration instead of a directory preset.
 
-## Status
+Version gate: `>=0.2.0-rc.2 <0.3.0-0`. Verified lines are 0.2.0-rc.2,
+0.2.1-rc.2/rc.3/rc.5, 0.2.2-rc.1/rc.4 and 0.2.3-alpha.3.
 
-R0 scaffold. Vendored mechanically from `ninipa/oh-my-dsh-slim@0.8.10`; no logic
-was rewritten. Rebranding of identifiers and UI text is not complete yet: the
-preset display name, the legacy config file name `oh-my-dsh-slim.json` and
-`OH_MY_DSH_SLIM_*` / `OMDS_*` environment variables and log prefixes are kept
-intentionally for compatibility.
+See `CHANGELOG.md` for the release history and `docs/specs/` for the
+implementation specs. Package version: 0.1.0.
 
-Version gate: DSH `>=0.2.0-rc.2 <0.3.0-0`. Core `0.2.3` was added to
-`ADMITTED_PRERELEASE_CORES`, so `0.2.3-alpha.3` is admitted but not verified.
+## What you get
+
+- **One tool per role.** `subagent_explorer`, `subagent_oracle`,
+  `subagent_designer`, `subagent_fixer`, `subagent_observer`,
+  `subagent_councillor_alpha|beta|gamma` and the synthesis-only
+  `subagent_council`. The orchestrator itself has no delegation tool.
+- **A bounded tool surface per role.** Read-only roles (`explorer`, `oracle`,
+  every councillor) cannot edit, write, run shell or delegate; the engine
+  compiles `tools`/`deny` and writes the result into the child scope.
+- **Orchestrator discipline.** A phase procedure section
+  (plan -> dispatch -> reconcile -> verify), a live running-children ledger, a
+  repeated-call guard and a same-session goal pointer.
+- **A settings card** in the DSH web UI: roles, thinking effort, temperature,
+  tool/MCP selection, orchestrator settings and MCP server definitions.
+
+## Install
+
+1. Remove any previous `oh-my-dsh-slim` install: both packages register a preset
+   and a profiles registry under different ids, but their settings cards, RPC
+   paths and profile ids would otherwise coexist and confuse the picker.
+2. Install this directory:
+   - Web UI: **Plugins -> Add plugin**, then point at the local path
+     (`/path/to/dsh-omo-slim`).
+   - CLI: `dsh plugin --profile <profile> add /path/to/dsh-omo-slim`
+3. Restart DSH. The bundle patch and the browser client module are read at boot,
+   so the card and the preset appear only after the restart.
+4. Select the preset: **Settings -> General -> Agent preset** -> `dsh-omo-slim`,
+   or pin it for every session in the profile patch:
+
+   ```yaml
+   - id: agent-preset-registry
+     config:
+       default: dsh-omo-slim
+   ```
+
+The bundle patch (`cordis.patch.yml`) mounts three rows: the agent preset
+(`dsh-omo-slim/preset`), the profiles registry
+(`dsh-omo-slim/profile-registry`) and the settings companion (`dsh-omo-slim`).
+
+## Configuration
+
+The preset reads one JSON document. Precedence, highest first:
+
+1. `OH_MY_DSH_SLIM_CONFIG` - explicit path to a JSON document.
+2. A **named profile** selected in the settings card (`omdsProfiles` service).
+3. The profile snapshot `profile.json` under `OH_MY_DSH_SLIM_PROFILE_DIR`
+   (default: the package root).
+4. The live DSH plugin settings namespace `dsh-omo-slim`.
+5. The user file `$DSH_HOME/oh-my-dsh-slim.json` (legacy name, still honoured).
+6. The bundled `preset/defaults.json`.
+
+The document shape is validated by `engine/schema.js`
+(`validateConfig`). It recognises 32 top-level keys:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `preset` | string | Named role configuration inside `presets`. |
+| `presets` | object | Legacy named role configurations (one entry per preset name). |
+| `roles` | object | Compact per-role overrides; they replace the selected preset entry. |
+| `orchestrator` | object | Orchestrator effort and MCP selection. |
+| `mcpServers` | object | MCP connection definitions (`stdio` or `streamable-http`). |
+| `agents` | object | Alternate agent map used by the upstream adapter. |
+| `disabled_agents` | array | Roles to leave unmounted. Protected roles ignore this. |
+| `disabled_mcps` | array | MCP connections no role may use. |
+| `disabled_tools` | array | Tools removed from every role surface. |
+| `disabled_skills` | array | Skills removed from every role surface. |
+| `disabled_hooks` | array | Preset hooks to disable (see the hook matrix). |
+| `disabled_commands` | array | Upstream slash commands to leave unmounted. |
+| `image_routing` | enum | Where image reads are routed. |
+| `council` | object | Council seats and synthesizer activation. |
+| `fallback` | object | Model fallback policy (kept for document compatibility). |
+| `companion` | object | Companion window settings. |
+| `multiplexer` | object | Upstream terminal multiplexer settings. |
+| `interview` | object | Upstream interview settings. |
+| `backgroundJobs` | object | Upstream background-job settings. |
+| `acpAgents` | object | ACP agent definitions. |
+| `marketplace` | marketplace | Upstream marketplace settings. |
+| `webfetch` | any | Upstream fetch policy passthrough. |
+| `tmux` | any | Upstream tmux settings passthrough. |
+| `questionTimeoutMs` | number | `ask_user_question` foreground timeout. |
+| `tui` | boolean | TUI presentation flag. |
+| `compactSidebar` | boolean | Sidebar presentation flag. |
+| `sidebar` | boolean | Sidebar visibility flag. |
+| `sidebarShowHiddenAgents` | boolean | Sidebar detail flag. |
+| `liveConfigRefresh` | boolean | Reload configuration without a restart. |
+| `stripOrchestratorModel` | boolean | Omit the orchestrator model route from children. |
+| `setDefaultAgent` | boolean | Apply the default agent at session start. |
+| `sessionPresetRouting` | boolean | Route new sessions to the selected preset. |
+| `autoUpdate` | boolean | Upstream auto-update flag. |
+
+Only the role, council, MCP and hook keys change behaviour in this port; the
+rest are accepted so an upstream document loads unchanged. Schema details live
+in `engine/schema.js`.
+
+## Roles
+
+| Role | Tool | Default | Surface |
+| --- | --- | --- | --- |
+| `orchestrator` | none | on | Plans, dispatches, reconciles and verifies; has no delegation tool. |
+| `explorer` | `subagent_explorer` | on | Read-only codebase search and pattern matching. |
+| `oracle` | `subagent_oracle` | on | Read-only architecture, debugging and review advisor. |
+| `designer` | `subagent_designer` | on | UI/UX review and implementation; write access. |
+| `fixer` | `subagent_fixer` | on | Implementation specialist; write access. |
+| `observer` | `subagent_observer` | off | Visual analysis via `read_image`; needs a vision-capable model. |
+| `councillor-alpha` | `subagent_councillor_alpha` | off | Read-only council seat (`read`, `glob`, `grep` only). |
+| `councillor-beta` | `subagent_councillor_beta` | off | Read-only council seat. |
+| `councillor-gamma` | `subagent_councillor_gamma` | off | Read-only council seat. |
+| `council` | `subagent_council` | off | Synthesis-only; mounted from two or more active seats. |
+
+Each role accepts `enabled`, `provider`, `model`, `effort`, `temperature`,
+`maxTokens`, `tools`, `deny`, `mcps` and `personaAppend`.
+
+## Council
+
+A council is three independent read-only seats plus one synthesis-only agent.
+Enable at least two seats (and `council`) in the settings card; the preset then
+adds a `Council Mode` system-prompt section that tells the orchestrator when and
+how to dispatch. Seats always run in parallel on the same complete question, and
+`subagent_council` combines their raw closing messages into the final report.
+Seats cannot widen their tool ceiling: anything beyond `read`/`glob`/`grep` is
+dropped at compile time with a warning.
+
+## Hook support matrix
+
+Every upstream hook name is accepted by `disabled_hooks`. What a name actually
+does on DSH depends on which mechanism this line confirms:
+
+| Hook | Status | Mechanism |
+| --- | --- | --- |
+| `phase-reminder` | implemented | `systemPrompt.section`, top-level agent only. |
+| `tool-loop-guard` | implemented | `tools/pre-execute` deny at the repeat threshold and `tools/post-execute` warning. |
+| `search-path-guard` | implemented | `tools/pre-execute` deny when the `glob`/`grep` target resolves to a missing path. |
+| `absolute-path-rescue` | degraded | Upstream rewrites `args`. DSH freezes arguments, so the same suffix match turns into a deny-with-correction hint. |
+| `cache-monitor` | implemented | `session/event` observer over `assistant/message` `usage.cacheReadTokens`/`cacheWriteTokens`. |
+| `deepwork-goal` | implemented | `systemPrompt.section` backed by `ctx.goals.get(agent)`. |
+| `apply-patch` | config-level | `applyPatch: true` on the `tool-fs` row; disabling the hook strips that value. |
+| `council-inject` | implemented | Silences the Council Mode section while the council role rows stay mounted. |
+| `chat-headers` | inert | Upstream stamps an OpenCode/Copilot-specific header; the DSH header contract does not allow it. Warns once: `chat-headers: not supported on this DSH line`. |
+| `foreground-fallback` | inert | DSH delegation is background-first and has no foreground/sync argument or retry-time model-switch hook, so there is nothing to match. Warns once: `foreground-fallback: not supported on this DSH line`. |
+
+Unknown names are kept as no-ops with a single `not implemented in DSH port v1`
+warning. Inert names are not silently ignored: the module is honest about having
+nothing to disable.
+
+Each hook row, except `apply-patch`, is a separate module in `preset/` with an
+exported pure core and a thin `apply(ctx)`. `engine/` stays free of DSH imports
+and new dependencies were not added.
+
+## Known limitations
+
+- **No live preset editing.** Changing the role table or a persona requires a
+  package update; the settings card edits configuration only.
+- **Out of scope for v1:** the upstream multiplexer, interview, marketplace, ACP
+  agent surface, background-job UI and TUI. Their document keys exist so an
+  upstream file loads, but nothing mounts them.
+- **Provider-specific attribution headers are not set.** `chat-headers` stays
+  inert by design.
+- **Foreground model fallback is absent.** DSH delegation is continuable and
+  background-first; `foreground-fallback` documents that difference.
+- **`absolute-path-rescue` denies instead of rewriting.** A rescue costs one
+  extra model turn, but the logged call history stays truthful.
+- **`apply_patch` needs a host whose `dsh-tool-fs` knows the `applyPatch` key.**
+  On older lines the key is ignored, not emulated.
+
+## Tests
+
+```sh
+node --check preset/*.js engine/*.js client/client.js
+node --test 'engine/test/*.test.mjs'
+node --test 'preset/test/*.test.mjs'
+node --test 'test/*.test.mjs'
+node test/client-card.test.mjs
+node scripts/t0-validate.mjs
+```
+
+With an installed reference host, the row audit runs instead of reporting SKIP:
+
+```sh
+DSH_HOST_REFERENCE_DIR=<host node_modules> node scripts/audit-host-rows.mjs
+```
 
 ## Provenance
 
 - `ninipa/oh-my-dsh-slim` 0.8.10 (MIT, Copyright (c) 2026 oh-my-dsh-slim
-  contributors) — the upstream code base, transplanted as is.
-- `alvinunreal/oh-my-opencode-slim` (MIT, Copyright (c) 2025 alvinunreal) —
-  origin of the agent persona text and role design.
+  contributors) - the code base this package was transplanted from.
+- `alvinunreal/oh-my-opencode-slim` (MIT, Copyright (c) 2025 alvinunreal) - origin
+  of the agent persona text and the role design.
 - Modifications in this package: Copyright (c) 2026 m1kiru.
 
 See `LICENSE` for the full text and attribution.
 
-## Install
-
-Remove any previous `oh-my-dsh-slim` installation first: both packages register
-an agent preset and a profiles registry row under different ids, but their
-settings cards, RPC paths and profile ids would otherwise coexist and confuse
-the preset picker.
-
-Then install this local directory, either from the web UI
-(Plugins -> Add plugin, point at `/home/makiru/Projects/dsh-omo-slim`) or:
-
-```
-dsh plugin --profile web add /home/makiru/Projects/dsh-omo-slim
-```
-
-A full DSH restart is required: the bundle patch and the client module are read
-at boot.
-
 ## Layout
 
-- `lib/` — host-side companion: version gate, settings form, profiles registry,
+- `lib/` - host-side companion: version gate, settings form, profiles registry,
   RPC transport.
-- `preset/` — the declarative agent preset and its role plumbing.
-- `client/` — browser half of the settings card.
-- `cordis.patch.yml` — bundle patch naming the three rows.
+- `preset/` - the declarative preset, the role plumbing and the hook modules.
+- `engine/` - dependency-free config resolution, compile and schema validation.
+- `client/` - browser half of the settings card.
+- `cordis.patch.yml` - bundle patch naming the three mounted rows.
+- `docs/specs/` - the implementation specs for R0-R3.

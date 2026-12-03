@@ -45,6 +45,39 @@ test('deepMerge replaces arrays and merges objects', () => {
   });
 });
 
+test('inheritModelFrom clears the inherited route', () => {
+  const merged = mergeAgentOverrides(
+    { model: 'vendor/model', variant: 'high' },
+    { inheritModelFrom: 'orchestrator' },
+  );
+  assert.equal(merged.inheritModelFrom, 'orchestrator');
+  assert.equal(merged.model, undefined);
+  assert.equal(merged.variant, undefined);
+});
+
+test('inheritModelFrom also drops a stale provider field', () => {
+  const merged = mergeAgentOverrides({ provider: 'x', model: 'vendor/model' }, { inheritModelFrom: 'session' });
+  assert.equal(merged.provider, undefined);
+  assert.equal(merged.model, undefined);
+});
+
+test('an explicit model replaces a stale inherit directive', () => {
+  const merged = mergeAgentOverrides({ inheritModelFrom: 'orchestrator' }, { model: 'vendor/new' });
+  assert.equal(merged.model, 'vendor/new');
+  assert.equal(merged.inheritModelFrom, undefined);
+});
+
+test('inheritModelFrom survives a non-model override', () => {
+  const merged = mergeAgentOverrides({ inheritModelFrom: 'orchestrator' }, { temperature: 0.4 });
+  assert.equal(merged.inheritModelFrom, 'orchestrator');
+  assert.equal(merged.temperature, 0.4);
+});
+
+test('an invalid inheritModelFrom target does not clear the route', () => {
+  const merged = mergeAgentOverrides({ model: 'vendor/model' }, { inheritModelFrom: 'nonsense' });
+  assert.equal(merged.model, 'vendor/model');
+});
+
 test('applyListFilter "*" returns everything', () => {
   assert.deepEqual(applyListFilter(['a', 'b', 'c'], ['*']), ['a', 'b', 'c']);
 });
@@ -64,6 +97,10 @@ test('applyListFilter wildcard with exclusion removes x', () => {
 
 test('applyListFilter removal wins over explicit addition', () => {
   assert.deepEqual(applyListFilter(['a', 'b'], ['a', '!a']), []);
+});
+
+test('applyListFilter with an empty filter selects nothing', () => {
+  assert.deepEqual(applyListFilter(['a', 'b'], []), []);
 });
 
 test('applyListFilter with missing filter returns a copy', () => {

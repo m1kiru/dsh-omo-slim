@@ -79,6 +79,29 @@ export const ACP_AGENT_DEFAULTS = Object.freeze({
   permissionMode: 'ask',
 });
 
+/** Upstream agent-level default skill and MCP filters. */
+export const DEFAULT_AGENT_DEFINITIONS = Object.freeze({
+  orchestrator: Object.freeze({
+    skills: Object.freeze(['*']),
+    mcps: Object.freeze(['*', '!context7']),
+    protected: true,
+  }),
+  explorer: Object.freeze({
+    skills: Object.freeze([]),
+    mcps: Object.freeze(['context7', 'gh_grep']),
+  }),
+  oracle: Object.freeze({ skills: Object.freeze([]), mcps: Object.freeze([]) }),
+  designer: Object.freeze({ skills: Object.freeze([]), mcps: Object.freeze([]) }),
+  fixer: Object.freeze({ skills: Object.freeze([]), mcps: Object.freeze([]) }),
+  observer: Object.freeze({ skills: Object.freeze([]), mcps: Object.freeze([]), defaultDisabled: true }),
+  council: Object.freeze({ skills: Object.freeze([]), mcps: Object.freeze([]) }),
+  councillor: Object.freeze({
+    skills: Object.freeze([]),
+    mcps: Object.freeze([]),
+    protected: true,
+  }),
+});
+
 /** Agents disabled unless explicitly re-enabled. */
 export const DEFAULT_DISABLED_AGENTS = Object.freeze(['observer']);
 

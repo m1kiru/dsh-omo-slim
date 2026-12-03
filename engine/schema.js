@@ -85,6 +85,7 @@ const TOP_LEVEL_KINDS = {
   acpAgents: 'object',
   marketplace: 'marketplace',
   tmux: 'any',
+  mcpServers: 'mcpServers',
 };
 
 /**
@@ -234,6 +235,9 @@ export function validateConfig(obj) {
         break;
       case 'marketplace':
         validateMarketplace(value, key, fail, warn);
+        break;
+      case 'mcpServers':
+        validateMcpServers(value, key, fail, warn);
         break;
       case 'webfetch':
       case 'tmux':
@@ -590,18 +594,70 @@ function validateCouncil(value, p, fail, warn) {
     fail(p, `expected object, got ${typeName(value)}`);
     return;
   }
-  if (value.presets === undefined) {
-    // schema.json marks `presets` as required; report it as an error but keep
-    // validating the rest so one message is enough to fix the config.
-    fail(path(p, 'presets'), 'required key "presets" is missing');
-  } else {
+  if (value.presets === undefined && value.seats === undefined) {
+    // schema.json marks `presets` as required; `seats` is this engine's
+    // documented alternative shape, so either one satisfies the section.
+    fail(path(p, 'presets'), 'council requires "presets" or "seats"');
+  } else if (value.presets !== undefined) {
     validateCouncilPresets(value.presets, path(p, 'presets'), fail, warn);
+  }
+  if (value.seats !== undefined) {
+    validateCouncilSeats(value.seats, path(p, 'seats'), fail, warn);
   }
   const checks = {
     default_preset: (v, vp) => checkString(v, vp, fail),
     master_timeout: (v, vp) => checkInteger(v, vp, fail, { min: 0 }),
   };
   applyChecks(value, p, checks, warn);
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} p
+ * @param {(p: string, m: string) => void} fail
+ * @param {(p: string, m: string) => void} warn
+ */
+function validateCouncilSeats(value, p, fail, warn) {
+  if (!Array.isArray(value)) {
+    fail(p, `expected array, got ${typeName(value)}`);
+    return;
+  }
+  const seen = new Set();
+  value.forEach((seat, index) => {
+    const seatPath = `${p}.${index}`;
+    if (!isPlainObject(seat)) {
+      fail(seatPath, `expected object, got ${typeName(seat)}`);
+      return;
+    }
+    const name = typeof seat.id === 'string' ? seat.id : typeof seat.name === 'string' ? seat.name : undefined;
+    if (name === undefined) {
+      fail(seatPath, 'seat requires an "id" (alpha, beta or gamma)');
+      return;
+    }
+    if (!['alpha', 'beta', 'gamma'].includes(name)) {
+      fail(path(seatPath, 'id'), `unknown seat "${name}"; expected alpha, beta or gamma`);
+    }
+    if (seen.has(name)) fail(path(seatPath, 'id'), `duplicate seat "${name}"`);
+    seen.add(name);
+    if (seat.enabled !== undefined && typeof seat.enabled !== 'boolean') {
+      fail(path(seatPath, 'enabled'), `expected boolean, got ${typeName(seat.enabled)}`);
+    }
+    for (const key of ['model', 'variant', 'provider']) {
+      if (seat[key] !== undefined && typeof seat[key] !== 'string') {
+        fail(path(seatPath, key), `expected string, got ${typeName(seat[key])}`);
+      }
+    }
+    if (seat.temperature !== undefined) {
+      if (typeof seat.temperature !== 'number' || seat.temperature < 0 || seat.temperature > 2) {
+        fail(path(seatPath, 'temperature'), 'must be a number between 0 and 2');
+      }
+    }
+    for (const key of Object.keys(seat)) {
+      if (!['id', 'name', 'enabled', 'model', 'variant', 'provider', 'temperature'].includes(key)) {
+        warn(path(seatPath, key), `unknown seat key "${key}" is ignored`);
+      }
+    }
+  });
 }
 
 /**
@@ -696,6 +752,45 @@ function validateAcpAgents(value, p, fail, warn) {
       permissionMode: (v, vp) => checkEnum(v, vp, ACP_PERMISSION_MODES, fail),
     };
     applyChecks(entry, entryPath, checks, warn, { strict: true, ignore: new Set(['command']) });
+  }
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} p
+ * @param {(p: string, m: string) => void} fail
+ * @param {(p: string, m: string) => void} warn
+ */
+function validateMcpServers(value, p, fail, warn) {
+  if (!isPlainObject(value)) {
+    fail(p, `expected object, got ${typeName(value)}`);
+    return;
+  }
+  for (const name of Object.keys(value)) {
+    const serverPath = path(p, name);
+    const server = value[name];
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) {
+      fail(serverPath, 'MCP server name must be 1-32 characters of A-Z, a-z, 0-9, "_" or "-"');
+    }
+    if (!isPlainObject(server)) {
+      fail(serverPath, `expected object, got ${typeName(server)}`);
+      continue;
+    }
+    if (!['stdio', 'streamable-http'].includes(server.transport)) {
+      fail(path(serverPath, 'transport'), 'must be "stdio" or "streamable-http"');
+      continue;
+    }
+    if (server.transport === 'streamable-http' && typeof server.url !== 'string') {
+      fail(path(serverPath, 'url'), 'required for the streamable-http transport');
+    }
+    if (server.transport === 'stdio') {
+      if (typeof server.command !== 'string' || server.command.length === 0) {
+        fail(path(serverPath, 'command'), 'required for the stdio transport');
+      }
+      if (server.args !== undefined) {
+        validateStringArray(server.args, path(serverPath, 'args'), undefined, fail, warn);
+      }
+    }
   }
 }
 

@@ -18,6 +18,7 @@
   ],
   "files": [
     "lib",
+    "engine",
     "preset",
     "client",
     "cordis.patch.yml",
@@ -26,6 +27,8 @@
   ],
   "exports": {
     ".": "./lib/index.js",
+    "./engine": "./engine/index.js",
+    "./engine/compile": "./engine/compile.js",
     "./preset": "./preset/preset.js",
     "./profile-registry": "./lib/profile-registry.js",
     "./package.json": "./package.json",

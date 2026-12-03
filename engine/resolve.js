@@ -27,6 +27,12 @@ export function deepMerge(base, override) {
  * Merge an agent override onto a base agent definition. Same rules as
  * deepMerge: nested objects merge, top-level arrays replace whole.
  *
+ * `inheritModelFrom` is an explicit inheritance policy, not a route: an
+ * override that declares it clears the lower layer's model, variant and
+ * provider so the inherited route cannot compete with the directive. When the
+ * override pins a model while the base was inheriting, the explicit model wins
+ * and the stale directive is removed.
+ *
  * @param {Record<string, unknown>|undefined} base
  * @param {Record<string, unknown>|undefined} override
  * @returns {Record<string, unknown>}
@@ -34,7 +40,18 @@ export function deepMerge(base, override) {
 export function mergeAgentOverrides(base, override) {
   const left = isPlainObject(base) ? base : {};
   const right = isPlainObject(override) ? override : {};
-  return /** @type {Record<string, unknown>} */ (deepMerge(left, right));
+  const merged = /** @type {Record<string, unknown>} */ (deepMerge(left, right));
+
+  const inherit = right.inheritModelFrom;
+  if (inherit === 'session' || inherit === 'orchestrator') {
+    delete merged.model;
+    delete merged.variant;
+    delete merged.provider;
+  } else if (left.inheritModelFrom !== undefined && ('model' in right || 'variant' in right)) {
+    delete merged.inheritModelFrom;
+  }
+
+  return merged;
 }
 
 /**
@@ -74,6 +91,8 @@ export function applyListFilter(items, filter) {
 
   // A filter made only of exclusions means "everything except"; a filter with
   // positive entries selects those. Both combine with the wildcard rule.
+  // An empty filter is an explicit "nothing", not "everything".
+  if (!wildcard && includes.length === 0 && excludes.size === 0) return [];
   const selectAll = wildcard || includes.length === 0;
   const selected = selectAll ? source : source.filter((item) => includes.includes(item));
   if (excludes.size === 0) return selected;

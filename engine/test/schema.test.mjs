@@ -94,6 +94,50 @@ test('unknown keys warn, they do not fail', () => {
   assert.deepEqual(paths(result.warnings), ['mystery', 'agents.oracle.wat']);
 });
 
+test('validateConfig accepts mcpServers declarations', () => {
+  const good = validateConfig({
+    mcpServers: {
+      context7: { transport: 'streamable-http', url: 'https://mcp.context7.com/mcp' },
+      tools: { transport: 'stdio', command: 'npx', args: ['-y', 'pkg'] },
+    },
+  });
+  assert.deepEqual(good.errors, []);
+
+  const bad = validateConfig({
+    mcpServers: {
+      'bad name': { transport: 'carrier-pigeon' },
+      broken: { transport: 'stdio' },
+    },
+  });
+  assert.equal(bad.valid, false);
+  const failed = paths(bad.errors);
+  assert.ok(failed.includes('mcpServers.bad name'));
+  assert.ok(failed.includes('mcpServers.bad name.transport'));
+  assert.ok(failed.includes('mcpServers.broken.command'));
+});
+
+test('validateConfig accepts council.seats as an alternative to presets', () => {
+  const good = validateConfig({
+    council: { seats: [{ id: 'alpha', model: 'kimi/k2' }, { id: 'beta', enabled: false }] },
+  });
+  assert.deepEqual(good.errors, []);
+
+  const bad = validateConfig({
+    council: { seats: [{ id: 'delta' }, { id: 'alpha' }, { id: 'alpha' }, { enabled: true }] },
+  });
+  assert.equal(bad.valid, false);
+  const failed = paths(bad.errors);
+  assert.ok(failed.includes('council.seats.0.id'));
+  assert.ok(failed.includes('council.seats.2.id'));
+  assert.ok(failed.includes('council.seats.3'));
+});
+
+test('a council with neither presets nor seats is an error', () => {
+  const result = validateConfig({ council: { default_preset: 'default' } });
+  assert.equal(result.valid, false);
+  assert.ok(paths(result.errors).includes('council.presets'));
+});
+
 test('validateConfig rejects non-object roots', () => {
   assert.equal(validateConfig(null).valid, false);
   assert.equal(validateConfig([]).valid, false);

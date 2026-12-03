@@ -18,9 +18,22 @@ export {
   resolvePresets,
 } from './resolve.js';
 export { resolvePromptPaths } from './prompts.js';
+export { compilePatch } from './compile.js';
+export {
+  BASE_ROLE_IDS,
+  COUNCIL_ROLE_ID,
+  DEFAULT_MAX_TOKENS,
+  DEFAULT_ROLE_PLUGIN,
+  MIN_COUNCIL_SEATS,
+  PROTECTED_ROLES,
+  SEAT_IDS,
+  SEAT_ROLE_IDS,
+  routeFromModel,
+} from './compile.js';
 export {
   ACP_AGENT_DEFAULTS,
   CONFIG_DEFAULTS,
+  DEFAULT_AGENT_DEFINITIONS,
   DEFAULT_CONFIG,
   DEFAULT_DISABLED_AGENTS,
   DEFAULT_MAX_SESSION_METADATA_ENTRIES,

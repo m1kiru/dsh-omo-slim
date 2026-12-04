@@ -873,6 +873,13 @@ export function mountRoleRows(options = {}) {
 export function loadConfig(ctx) {
   const defaults = readDefaults();
   const { doc, source, profileId, adapterWarnings: sourceWarnings = [] } = collectDocument(ctx);
+  // Resolve the effective names once from the same translated user document
+  // and DSH defaults `toEngineConfig` accepts, in merge order: the base layer
+  // first, then the winning document's additions.
+  const presetNames = [...new Set([
+    ...Object.keys(defaults.presets ?? {}),
+    ...Object.keys(doc.presets ?? {}),
+  ])];
   const adapterWarnings = [...sourceWarnings];
   const engineConfig = toEngineConfig(defaults, doc, adapterWarnings);
   const compiled = compileDocument(engineConfig, {}, adapterWarnings);
@@ -896,6 +903,7 @@ export function loadConfig(ctx) {
   // Detailed compiler diagnostics and row data remain available to the preset
   // internals without changing the historical public config shape.
   Object.defineProperties(document, {
+    presetNames: { value: presetNames, enumerable: false },
     config: { value: compiled.config, enumerable: false },
     effectiveAgents: { value: compiled.effectiveAgents, enumerable: false },
     warnings: { value: compiled.warnings, enumerable: false },

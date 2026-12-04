@@ -333,6 +333,21 @@ window.__ModuleLoader__.load({
     const BUNDLED_PROFILE_ID = 'dsh-omo-slim';
     const BUNDLED_PROFILE_NAME = 'OMO Slim';
     const NEW_PROFILE_SENTINEL = '__new__';
+    // Preset options share the dropdown with profiles without colliding with a
+    // profile id, which is always `dsh-omo-slim` or `profile-*`.
+    const PRESET_OPTION_PREFIX = '__preset__:';
+    function presetOptionValue(presetName) {
+      return PRESET_OPTION_PREFIX + presetName;
+    }
+    function presetNameFromOption(value) {
+      return typeof value === 'string' && value.startsWith(PRESET_OPTION_PREFIX)
+        ? value.slice(PRESET_OPTION_PREFIX.length)
+        : undefined;
+    }
+    /** Whether a dropdown value names the bundled profile's preset choice. */
+    function isPresetSelection(value) {
+      return value === '' || presetNameFromOption(value) !== undefined;
+    }
     const PROFILE_RPC_PATH = '/dsh-omo-slim';
     const PROFILE_RPC_METHODS = Object.freeze({
       list: 'profile-list',
@@ -444,6 +459,8 @@ window.__ModuleLoader__.load({
       personaAppendInvalid: 'Подсказка не должна содержать {{...}} и не может быть длиннее 8000 символов.',
       profile: 'Настройки делегирования',
       bundledProfile: 'OMO Slim',
+      presetOption: 'OMO Slim: {preset}',
+      noPreset: 'OMO Slim - По умолчанию для новых сессий',
       newProfile: 'Новый профиль',
       newProfileHint: 'Измените настройки ниже и не забудьте сохранить.',
       draft: 'Черновик',
@@ -588,6 +605,8 @@ window.__ModuleLoader__.load({
       personaAppendInvalid: 'Prompt must not contain {{...}} and must stay under 8000 characters.',
       profile: 'Delegation configuration',
       bundledProfile: 'OMO Slim',
+      presetOption: 'OMO Slim: {preset}',
+      noPreset: 'OMO Slim - Default for new sessions',
       newProfile: 'New configuration',
       newProfileHint: 'edit right below, then save',
       draft: 'Draft',
@@ -845,6 +864,20 @@ window.__ModuleLoader__.load({
       return ops;
     }
 
+    /**
+     * Write plan for the top-level preset selection. A named preset sets
+     * `preset`; the base option clears it so the document falls back to the
+     * shipped default. Pure; exported for unit tests.
+     * @returns ops shaped like the settings mutate contract.
+     */
+    function planPresetOps(user, presetName) {
+      const current = typeof user?.preset === 'string' && user.preset !== '' ? user.preset : undefined;
+      if (presetName === undefined) {
+        return current !== undefined ? [{ op: 'unset', path: ['preset'] }] : [];
+      }
+      return current === presetName ? [] : [{ op: 'set', path: ['preset'], value: presetName }];
+    }
+
     // ----------------------------------------------------- profile helpers
     /** Extract a raw profile config document from a roster payload entry. */
     function profileConfig(value) {
@@ -855,6 +888,7 @@ window.__ModuleLoader__.load({
     /** The roster shape before the host answers (bundled profile only). */
     function initialProfileRoster(base) {
       return {
+        presetNames: Array.isArray(base?.presetNames) ? [...base.presetNames] : [],
         profiles: [{
           id: BUNDLED_PROFILE_ID,
           displayName: BUNDLED_PROFILE_NAME,
@@ -877,6 +911,9 @@ window.__ModuleLoader__.load({
       const initial = initialProfileRoster(base);
       const incoming = Array.isArray(payload) ? payload : payload?.profiles;
       if (!Array.isArray(incoming)) return initial;
+      const presetNames = Array.isArray(payload?.presetNames)
+        ? [...new Set(payload.presetNames.filter((name) => typeof name === 'string' && name.trim() !== ''))]
+        : initial.presetNames;
       const profiles = [...initial.profiles];
       for (const item of incoming) {
         if (!item || typeof item !== 'object' || typeof item.id !== 'string' || item.id === NEW_PROFILE_SENTINEL) continue;
@@ -927,6 +964,7 @@ window.__ModuleLoader__.load({
           ...profile,
           isDefaultForNewSessions: profile.id === defaultProfileId,
         })),
+        presetNames,
         defaultProfileId,
       };
     }
@@ -1363,20 +1401,55 @@ window.__ModuleLoader__.load({
       }, options);
     }
 
-    /** The roster dropdown: existing profiles (default marker on the selected
-     * one) then the always-present "new configuration" sentinel. */
-    function ProfileSelect({ profiles, selectedId, onChange, disabled, t }) {
+    /**
+     * The delegation-settings dropdown. For the bundled profile the base
+     * option and named presets lead; custom profiles and the create sentinel
+     * follow. A custom profile keeps one bundled entry so the user can switch
+     * back to it.
+     */
+    function ProfileSelect({ profiles, presetNames = [], selectedId, presetValue, onChange, disabled, t }) {
+      const onBundled = selectedId === BUNDLED_PROFILE_ID;
+      const selectedValue = onBundled
+        ? (presetValue ? presetOptionValue(presetValue) : '')
+        : selectedId;
+      const presetLabel = (name) => t('presetOption').replace('{preset}', name);
+      const profileLabel = (profile) => `${profile.displayName}${profile.isDefaultForNewSessions ? ` · ${t('newSessionDefault')}` : ''}`;
+      // The active preset must render even if the host roster lags one reload
+      // behind; otherwise the native select would silently show the base option.
+      const availablePresets = presetValue && !presetNames.includes(presetValue)
+        ? [...presetNames, presetValue]
+        : presetNames;
+      const selectStyle = {
+        ...controlStyle,
+        height: 44,
+        width: 'min(100%, 320px)',
+        flex: '1 1 220px',
+        fontWeight: 600,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+      };
+      const optionProps = (key, value) => ({ key, value, style: { minHeight: 44 } });
+      const presetOptions = onBundled
+        ? [
+          React.createElement('option', optionProps('base', ''), t('noPreset')),
+          ...availablePresets.map((name) => React.createElement('option',
+            optionProps(presetOptionValue(name), presetOptionValue(name)), presetLabel(name))),
+        ]
+        : profiles
+          .filter((profile) => profile.id === BUNDLED_PROFILE_ID)
+          .map((profile) => React.createElement('option', optionProps(profile.id, profile.id), profileLabel(profile)));
       return React.createElement('select', {
-        value: selectedId,
+        value: selectedValue,
         disabled,
         'aria-label': t('profile'),
         onChange: (event) => onChange(event.target.value),
-        style: { ...controlStyle, width: 'min(100%, 320px)', flex: '1 1 220px', fontWeight: 600 },
+        style: selectStyle,
       },
-        profiles.map((profile) => React.createElement('option', { key: profile.id, value: profile.id },
-          `${profile.displayName}${profile.isDefaultForNewSessions ? ` · ${t('newSessionDefault')}` : ''}`)),
-        React.createElement('option', { key: '__sep__', value: '__sep__', disabled: true }, '────────────'),
-        React.createElement('option', { key: NEW_PROFILE_SENTINEL, value: NEW_PROFILE_SENTINEL }, `+ ${t('newProfile')}（${t('newProfileHint')}）`),
+        ...presetOptions,
+        ...profiles
+          .filter((profile) => profile.id !== BUNDLED_PROFILE_ID)
+          .map((profile) => React.createElement('option', optionProps(profile.id, profile.id), profileLabel(profile))),
+        React.createElement('option', { key: '__sep__', value: '__sep__', disabled: true, style: { minHeight: 44 } }, '────────────'),
+        React.createElement('option', optionProps(NEW_PROFILE_SENTINEL, NEW_PROFILE_SENTINEL), `+ ${t('newProfile')}（${t('newProfileHint')}）`),
       );
     }
 
@@ -1796,7 +1869,9 @@ window.__ModuleLoader__.load({
           : mergeProfileConfig(base, selectedProfile?.config ?? {});
       const current = draft ?? buildDraft(editEffective, editEffective?.advanced, base);
       const baseline = buildDraft(editEffective, editEffective?.advanced, base);
-      const ops = isBundledProfile && draft !== undefined ? planUserOps(base, user, draft) : [];
+      const ops = isBundledProfile && draft !== undefined
+        ? planUserOps(base, user, draft)
+        : [];
       const dirty = isBundledProfile
         ? ops.length > 0
         : draft !== undefined && !deepEqualJson(draft, baseline);
@@ -2096,8 +2171,33 @@ window.__ModuleLoader__.load({
           setSelectedId(nextId);
         }
       };
-      const requestSelect = (nextId) => {
-        if (nextId === selectedId || saving) return;
+      // Selecting a preset option mutates only the top-level `preset` field and
+      // then lets the existing snapshot/revision flow rebuild the editor. An
+      // already-selected option is a no-op.
+      const pendingPresetOps = (value) => {
+        const opsForPreset = planPresetOps(user, value === '' ? undefined : presetNameFromOption(value));
+        return opsForPreset;
+      };
+      const applyPresetSelection = (value) => {
+        const opsForPreset = pendingPresetOps(value);
+        if (opsForPreset.length === 0) return;
+        void run(opsForPreset, t('saved'));
+      };
+      const requestSelect = (nextValue) => {
+        if (saving) return;
+        if (isPresetSelection(nextValue)) {
+          if (selectedProfile?.kind !== 'bundled' || !writable) return;
+          // Match profile switching: unsaved edits go through the existing
+          // save/discard guard before the preset write lands.
+          if (dirty) {
+            setPendingSwitch(nextValue);
+            return;
+          }
+          applyPresetSelection(nextValue);
+          return;
+        }
+        const nextId = nextValue;
+        if (nextId === selectedId) return;
         if (dirty) {
           setPendingSwitch(nextId);
           return;
@@ -2109,8 +2209,12 @@ window.__ModuleLoader__.load({
       // hides — both would stack on screen otherwise.
       const guard = pendingSwitch !== undefined && !nameModal.open;
       const confirmGuardSave = async () => {
+        const presetSwitch = isPresetSelection(pendingSwitch) ? pendingSwitch : undefined;
         if (saveMode === 'bundled') {
-          if (!(await run(ops, t('saved')))) return;
+          const writeOps = presetSwitch === undefined
+            ? ops
+            : [...ops, ...pendingPresetOps(presetSwitch)];
+          if (writeOps.length > 0 && !(await run(writeOps, t('saved')))) return;
         } else if (saveMode === 'create') {
           setNameModal({ open: true, input: '', error: undefined });
           return; // confirmCreate performs the switch
@@ -2123,12 +2227,16 @@ window.__ModuleLoader__.load({
         }
         const next = pendingSwitch;
         setPendingSwitch(undefined);
-        commitSelect(next);
+        if (presetSwitch === undefined) commitSelect(next);
       };
       const confirmGuardDiscard = () => {
         const next = pendingSwitch;
         setPendingSwitch(undefined);
-        commitSelect(next);
+        if (isPresetSelection(next)) {
+          applyPresetSelection(next);
+        } else {
+          commitSelect(next);
+        }
       };
 
       const reset = async () => {
@@ -2245,7 +2353,10 @@ window.__ModuleLoader__.load({
           React.createElement('span', { style: { fontSize: 13, fontWeight: 600, color: color.text, flex: 'none' } }, t('profile')),
           React.createElement('div', { style: { flex: '1 1 260px', minWidth: 0 } },
             React.createElement(ProfileSelect, {
-              profiles: roster.profiles, selectedId,
+              profiles: roster.profiles,
+              presetNames: roster.presetNames ?? [],
+              selectedId,
+              presetValue: typeof user.preset === 'string' && user.preset !== '' ? user.preset : undefined,
               onChange: requestSelect, disabled: saving, t,
             }),
           ),
@@ -2445,6 +2556,7 @@ window.__ModuleLoader__.load({
     exports.REQUIRED_PRIMITIVES = REQUIRED_PRIMITIVES;
     exports.missingPrimitives = missingPrimitives;
     exports.planUserOps = planUserOps;
+    exports.planPresetOps = planPresetOps;
     exports.planSettingsOps = planSettingsOps;
     exports.parseStringList = parseStringList;
     exports.parseJsonField = parseJsonField;

@@ -63,6 +63,8 @@ check(card.missingPrimitives(makePrimitives({ drop: ['Button', 'Toast'] })).join
   'missingPrimitives: reports dropped components');
 check(typeof card.planUserOps === 'function' && typeof card.buildDraft === 'function',
   'pure helpers exported for tests');
+check(typeof card.ProfileSelect === 'function', 'ProfileSelect exported for option rendering tests');
+check(typeof card.planPresetOps === 'function', 'preset mutation planner exported for tests');
 check(source.includes("const EFFORTS = ['none', 'off', 'low', 'medium', 'high', 'max'];"), 'effort options include explicit none mode');
 check(source.includes('effortFollowHint') && source.includes('effortModelDefaultHint'), 'the follow choice carries a route-aware explanation');
 
@@ -560,24 +562,82 @@ console.log('\n[profile RPC adapter]');
   check(card.createProfileAdapter({}) === undefined, 'no rpc channel → no adapter (bundled-only degradation)');
 }
 
-console.log('\n[ProfileSelect sentinel]');
+console.log('\n[ProfileSelect presets + sentinel]');
 {
+  const t = (key) => key;
   const element = card.ProfileSelect({
-    profiles: [{ id: 'dsh-omo-slim', displayName: 'OMO Slim', isDefaultForNewSessions: true, kind: 'bundled' }],
+    profiles: [
+      { id: 'dsh-omo-slim', displayName: 'OMO Slim', isDefaultForNewSessions: true, kind: 'bundled' },
+      { id: 'profile-gpt', displayName: 'GPT Series', isDefaultForNewSessions: false, kind: 'custom' },
+    ],
+    presetNames: ['default', 'opencode-free'],
     selectedId: 'dsh-omo-slim',
+    presetValue: undefined,
     onChange: () => {},
     disabled: false,
-    t: (key) => key,
+    t,
   });
   const options = element.children.flat();
-  const values = options.map((child) => child?.props?.value).filter(Boolean);
-  check(values.join(',') === 'dsh-omo-slim,__sep__,__new__',
-    `dropdown always carries the new-config sentinel after a separator (${values.join(',')})`);
-  check(options[0]?.children?.[0] === 'OMO Slim · newSessionDefault', 'default-for-new-sessions marker rendered on the bundled option');
-  check(options[1]?.props?.disabled === true, 'separator option is disabled (visual divider)');
-  check(options[2]?.children?.[0] === '+ newProfile（newProfileHint）' && element.props.value === 'dsh-omo-slim', 'sentinel label carries the editable hint; select shows the current profile');
-  check(element.props.style.background === 'var(--dsw-alias-bg-layer-3)',
+  const labels = options.map((child) => child?.children?.[0]);
+  const values = options.map((child) => child?.props?.value);
+  check(values.join(',') === ',__preset__:default,__preset__:opencode-free,profile-gpt,__sep__,__new__',
+    `base option, presets, custom profiles, then create (${values.join(',')})`);
+  check(labels[0] === 'noPreset', 'base option unset label comes from the locale dictionary');
+  check(labels[1] === 'presetOption' && options[1].props.value === '__preset__:default',
+    'preset options carry their own selection value');
+  check(options[3].children[0] === 'GPT Series', 'custom profile follows the preset block');
+  check(options[4]?.props?.disabled === true, 'separator option is disabled (visual divider)');
+  check(options[5]?.children?.[0] === '+ newProfile（newProfileHint）', 'sentinel label carries the editable hint');
+  check(element.props.value === '', 'no preset in the document selects the base option');
+  check(element.props.style.height === 44 && element.props.style.cursor === 'pointer',
+    'option rows meet the 44px tap target and show the pointer affordance');
+
+  const selected = card.ProfileSelect({
+    profiles: element ? [{ id: 'dsh-omo-slim', displayName: 'OMO Slim', kind: 'bundled' }] : [],
+    presetNames: ['default', 'opencode-free'],
+    selectedId: 'dsh-omo-slim',
+    presetValue: 'opencode-free',
+    onChange: () => {},
+    disabled: false,
+    t,
+  });
+  check(selected.props.value === '__preset__:opencode-free', 'the active preset is reflected in the select value');
+  check(selected.props.style.background === 'var(--dsw-alias-bg-layer-3)',
     'the profile select paints an opaque surface (the native popup inherits it — issue #12)');
+
+  // Editing a custom profile hides the preset list: a preset belongs to the
+  // bundled document, so the only path back is the bundled entry itself.
+  const custom = card.ProfileSelect({
+    profiles: [
+      { id: 'dsh-omo-slim', displayName: 'OMO Slim', kind: 'bundled' },
+      { id: 'profile-gpt', displayName: 'GPT Series', kind: 'custom' },
+    ],
+    presetNames: ['default', 'opencode-free'],
+    selectedId: 'profile-gpt',
+    presetValue: undefined,
+    onChange: () => {},
+    disabled: false,
+    t,
+  });
+  const customValues = custom.children.flat().map((child) => child?.props?.value);
+  check(customValues.join(',') === 'dsh-omo-slim,profile-gpt,__sep__,__new__',
+    `while a custom profile is edited, presets are not offered (${customValues.join(',')})`);
+  check(custom.props.value === 'profile-gpt', 'the custom profile stays selected');
+}
+
+console.log('\n[planPresetOps]');
+{
+  check(card.planPresetOps({}, 'opencode-free').length === 1
+    && card.planPresetOps({}, 'opencode-free')[0].op === 'set'
+    && card.planPresetOps({}, 'opencode-free')[0].path.join('.') === 'preset'
+    && card.planPresetOps({}, 'opencode-free')[0].value === 'opencode-free',
+  'choosing a named preset writes only the top-level preset field');
+  check(card.planPresetOps({ preset: 'opencode-free' }, 'opencode-free').length === 0,
+    're-choosing the active preset is a no-op');
+  const unset = card.planPresetOps({ preset: 'opencode-free' }, undefined);
+  check(unset.length === 1 && unset[0].op === 'unset' && unset[0].path.join('.') === 'preset',
+    'the base option unsets the preset field');
+  check(card.planPresetOps({}, undefined).length === 0, 'the base option is a no-op when nothing is set');
 }
 
 console.log('\n[select popup surface (issue #12)]');

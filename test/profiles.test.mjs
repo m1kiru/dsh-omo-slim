@@ -70,6 +70,7 @@ test('native default outside this roster is reported raw and marks no profile', 
   const { endpoints, registry } = fixture();
   registry.defaultId = 'standard';
   const list = await endpoints.list();
+  assert.deepEqual(list.presetNames, loadConfig().presetNames);
   assert.equal(list.defaultProfileId, 'standard');
   assert.equal(list.profiles.find(profile => profile.id === 'dsh-omo-slim').isDefaultForNewSessions, false);
   assert.equal(list.profiles.every(profile => profile.isDefaultForNewSessions === false), true);

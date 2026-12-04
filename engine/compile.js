@@ -34,6 +34,21 @@ export const MIN_COUNCIL_SEATS = 2;
 /** Agents the config may never disable. */
 export const PROTECTED_ROLES = Object.freeze(['orchestrator', 'councillor']);
 
+const FIXED_ROLE_IDS = new Set([...BASE_ROLE_IDS, ...SEAT_ROLE_IDS, COUNCIL_ROLE_ID, 'councillor']);
+
+/** Model-facing tool name for a config-defined role. */
+export function roleToolName(roleId) {
+  const segments = String(roleId).toLowerCase().split(/[^a-z0-9]+/).filter((part) => part.length > 0);
+  return 'subagent_' + segments.join('_');
+}
+
+/** Root agent definitions outside the fixed roster. */
+export function customAgentIds(agents) {
+  if (!isPlainObject(agents)) return [];
+  return Object.keys(agents).filter((roleId) => !FIXED_ROLE_IDS.has(roleId)
+    && isPlainObject(agents[roleId]) && Object.keys(agents[roleId]).length > 0);
+}
+
 /** Plugin name every emitted row mounts. Overridable via opts.rolePluginName. */
 export const DEFAULT_ROLE_PLUGIN = 'dsh-omo-slim/roles';
 
@@ -157,6 +172,37 @@ export function compilePatch(resolvedConfig, opts = {}) {
     warnings.push({ path: 'disabled_agents', message: 'council is already absent: fewer than 2 seats are enabled' });
   }
 
+  // Config-defined agents outside the fixed roster. Their effective definition
+  // is already the preset entry with the root `agents.<name>` layer on top; the
+  // row itself follows the same route/tokens/MCP rules as a roster role.
+  for (const roleId of customAgentIds(agents)) {
+    const agentConfig = /** @type {Record<string, unknown>} */ (agents[roleId]);
+    rows.push(buildRoleRow({
+      roleId,
+      agentConfig,
+      defaults: undefined,
+      servers,
+      disabledAgents,
+      disabledMcps,
+      disabledTools,
+      disabledSkills,
+      rolePluginName,
+      warnings,
+      orchestratorRoute: orchestrationRoute,
+      personas,
+      opts,
+      custom: true,
+      personaFallback: typeof agentConfig.prompt === 'string' && agentConfig.prompt.length > 0
+        ? agentConfig.prompt
+        : (typeof agentConfig.description === 'string' && agentConfig.description.length > 0
+          ? agentConfig.description
+          : null),
+      descriptionFallback: typeof agentConfig.description === 'string' && agentConfig.description.length > 0
+        ? agentConfig.description
+        : null,
+    }));
+  }
+
   const definition = {
     id: typeof opts.presetId === 'string' && opts.presetId.length > 0 ? opts.presetId : 'omo-slim',
     name: typeof opts.presetName === 'string' && opts.presetName.length > 0
@@ -188,6 +234,9 @@ export function compilePatch(resolvedConfig, opts = {}) {
  *   forcedDisabled?: boolean,
  *   readOnly?: boolean,
  *   synthesisOnly?: boolean,
+ *   custom?: boolean,
+ *   personaFallback?: string|null,
+ *   descriptionFallback?: string|null,
  * }} input
  * @returns {PatchRow}
  */
@@ -196,6 +245,7 @@ function buildRoleRow(input) {
     roleId, agentConfig, defaults, servers, disabledAgents, disabledMcps,
     disabledTools, disabledSkills, rolePluginName, warnings, orchestratorRoute,
     personas, opts, forcedDisabled = false, readOnly = false, synthesisOnly = false,
+    custom = false,
   } = input;
 
   const agentId = agentIdForRole(roleId);
@@ -242,8 +292,8 @@ function buildRoleRow(input) {
   if (typeof agentConfig.personaAppend === 'string') roleConfig.personaAppend = agentConfig.personaAppend;
 
   const persona = typeof opts.personas === 'object' && opts.personas !== null
-    ? opts.personas[roleId] ?? opts.personas[agentId] ?? null
-    : null;
+    ? (opts.personas[roleId] ?? opts.personas[agentId] ?? input.personaFallback ?? null)
+    : (input.personaFallback ?? null);
   personas[roleId] = typeof persona === 'string' ? persona : null;
   if (typeof persona === 'string') roleConfig.persona = persona;
 
@@ -277,6 +327,10 @@ function buildRoleRow(input) {
       definition: {
         roleId,
         persona: typeof persona === 'string' ? persona : null,
+        ...(custom ? { toolName: roleToolName(roleId), custom: true } : {}),
+        ...(custom && typeof input.descriptionFallback === 'string'
+          ? { description: input.descriptionFallback }
+          : {}),
         ...(route !== null ? { route: { provider: route.provider, model: route.model } } : {}),
         ...(inheritedFrom !== null ? { inheritModelFrom: inheritedFrom } : {}),
       },

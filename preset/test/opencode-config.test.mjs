@@ -157,14 +157,17 @@ test('candidate order is DSH_HOME, then the workspace', () => {
   ]);
 });
 
-test('agents.media-gen is reported as a warning, not compiled', (t) => {
+test('agents.media-gen compiles into a custom role', (t) => {
   fixture(t, 'media-gen');
   const loaded = loadConfig();
+  const row = loaded.rows.find((entry) => entry.id === 'media-gen');
 
-  assert.equal(loaded.roles['media-gen'], undefined);
-  const warning = loaded.warnings.find((entry) => entry.path === 'agents.media-gen');
-  assert.ok(warning, 'the custom agent is reported');
-  assert.match(warning.message, /not available in the DSH roster/);
+  assert.ok(row, 'the custom agent has a compiled row');
+  assert.equal(row.config.definition.toolName, 'subagent_media_gen');
+  assert.equal(row.config.definition.custom, true);
+  assert.equal(row.config.model, 'claudehub/Qwen-3.8-Max');
+  assert.equal(row.config.definition.persona, loaded.roles['media-gen'].persona);
+  assert.equal(loaded.warnings.some((entry) => entry.path === 'agents.media-gen'), false);
 });
 
 test('model-named council seats are skipped, not fatal', (t) => {
@@ -231,7 +234,9 @@ test('a commented JSONC document loads through the translation and warns', (t) =
   assert.deepEqual(loaded.config.disabled_hooks, ['phase-reminder']);
   assert.equal(loaded.roles.explorer.provider, 'claudehub');
   assert.equal(loaded.roles.explorer.model, 'Qwen-3.8-Max');
-  assert.ok(loaded.warnings.some((warning) => warning.path === 'agents.media-gen'));
+  assert.equal(loaded.roles['media-gen'].provider, 'claudehub', 'a config-defined agent compiles from the document');
+  assert.equal(loaded.roles['media-gen'].model, 'Qwen-3.8-Max');
+  assert.equal(loaded.warnings.some((warning) => warning.path === 'agents.media-gen'), false);
   assert.ok(loaded.warnings.some((warning) => warning.path === 'council.presets'));
   assert.ok(loaded.warnings.some((warning) => warning.path === 'presets.default.explorer.bogus'));
   assert.deepEqual(loaded.roles.explorer.mcps, []);

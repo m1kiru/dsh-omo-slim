@@ -4,7 +4,7 @@
 import { hostImport } from './bridge.js';
 import { loadConfig, bindProfileContext } from './config.js';
 import { detectHostDshVersion, compareSemver } from '../lib/host-version.js';
-import { ROLE_TABLE, roleIdForAgent } from './roles.js';
+import { roleDefinition, roleIdForAgent } from './roles.js';
 
 export const name = 'omds-role-mcp';
 export const inject = ['loader', 'agents', 'tools'];
@@ -32,8 +32,8 @@ export function waitsBeforeStep(ctx) {
  * bypass that boundary. Config validation rejects a non-empty mcps list too.
  * @param roleId - a role id from the session descriptor.
  */
-export function roleSupportsMcp(roleId) {
-  const row = ROLE_TABLE[roleId];
+export function roleSupportsMcp(roleId, ctx) {
+  const row = roleDefinition(roleId, ctx);
   return row?.synthesisOnly !== true && !Array.isArray(row?.fixedAllow);
 }
 
@@ -109,7 +109,7 @@ export async function apply(ctx, config = {}) {
     // are appended to the assembly outside tools.restrict, so mounting them for
     // a council role would bypass that boundary. Config validation rejects a
     // non-empty mcps list too; this is the defense-in-depth half.
-    if (!roleSupportsMcp(roleId)) return void 0;
+    if (!roleSupportsMcp(roleId, ctx)) return void 0;
     const names = [...new Set(role.mcps ?? [])].filter((id) => loaded.servers[id] !== undefined);
     if (!names.length) return void 0;
     const entry = { fibers: [], stopped: false, waited: false, ready: undefined };

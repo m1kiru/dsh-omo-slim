@@ -25,8 +25,8 @@
 // child's next request. That is what makes a card edit apply to an existing
 // conversation instead of only to sessions created afterwards.
 
-import { loadConfig, bindProfileContext, ROLE_IDS } from './config.js';
-import { isSubagent, roleIdForAgent } from './roles.js';
+import { loadConfig, bindProfileContext } from './config.js';
+import { isSubagent, roleIdForAgent, roleDefinition } from './roles.js';
 import { hostImport } from './bridge.js';
 
 /** Cordis plugin name. */
@@ -58,7 +58,7 @@ function text(value) {
  */
 function roleFacts(ctx, agent) {
   const roleId = roleIdForAgent(agent);
-  if (!ROLE_IDS.includes(roleId)) return undefined;
+  if (roleDefinition(roleId, ctx) === undefined) return undefined;
   const config = loadConfig(ctx);
   return { roleId, configured: config.roles[roleId], source: config.source };
 }

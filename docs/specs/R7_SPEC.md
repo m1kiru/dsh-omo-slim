@@ -2,9 +2,8 @@
 
 ## Статус
 
-R7a реализован одним коммитом `R7a: bundled OpenCode config with translation
-layer`. R7b (кастомные агенты) не входит в этот коммит и описан ниже как
-следующий шаг.
+R7a и R7b реализованы. R7b добавляет роли для config-defined custom agents из
+корневого `agents.<id>` вне ROSTER; спецификация и тесты перечислены ниже.
 
 ## Цель и границы
 
@@ -78,25 +77,42 @@ workspace. Legacy `oh-my-dsh-slim.json` остаётся DSH-формы и не 
   семантики используют временные `DSH_HOME`/workspace.
 - `preset/test/opencode-config.test.mjs` переписан под bundled-трансляцию:
   проверяются `default` и `opencode-free`, отсутствие чтения OpenCode dir,
-  pass-through inert-ключей, предупреждения для `media-gen` и четырёх
-  council-мест.
+  pass-through inert-ключей, компиляция `media-gen` в custom role и
+  предупреждения для четырёх council-мест.
 - Host-row audit (`scripts/audit-host-rows.mjs`) при отсутствии
-  `DSH_HOST_REFERENCE_DIR` печатает SKIP; row-количество (42) совпадает с
-  baseline R6.
+  `DSH_HOST_REFERENCE_DIR` печатает SKIP; row-количество совпадает с
+  baseline R6 плюс одна статическая custom-строка.
 
-## R7b: кастомные агенты (не реализовано)
+## R7b: кастомные агенты (реализовано)
 
-Определённые в `agents` имена вне восьми фиксированных ROSTER считаются custom
-roles. Компилятор создаёт subagent row с безопасным
-`subagent_<sanitized-name>` toolName (`[a-z0-9_]`), persona из
-prompt/description, route `provider/model`, clamp `maxTokens` по
-`opts.modelMaxTokens` и MCP-фильтрацию через `applyListFilter` с пустым
-fallback. Имя отсутствует и в ROSTER, и в `agents` → warning+skip.
+Определённые в корневом `agents` имена вне восьми фиксированных ROSTER
+считаются custom roles. Компилятор создаёт subagent row с безопасным
+`subagent_<sanitized-name>` toolName (`[a-z0-9_]`, разделители → `_`), persona
+из `prompts[roleId]` → `prompt` → `description`, route `provider/model` в
+`config.model`, clamp `maxTokens` по `opts.modelMaxTokens` и MCP-фильтрацию
+через `applyListFilter` с пустым fallback. `presets.<name>.<id>` без корневого
+определения ролью не является: warning `presets.<name>.<id>` и skip. Пустой
+корневой object — warning `agents.<id>` и skip.
+
+Пакетный документ `config/bundled.jsonc` содержит `agents.media-gen`, поэтому
+`mountRoleRows()` статически добавляет `media-gen` после фиксированных строк.
+У статической строки есть `roleId`/`toolName`/`custom`/`description`/persona, но
+нет `definition.route` и `config.model`: маршрут (и остальные traits, включая
+temperature) читается из выбранного профиля на каждый запрос, поэтому правка
+профиля не перекрывается mount-time snapshot. `roles.roleDefinition` и
+`roleIds` возвращают bundled custom-роли даже если `loadConfig()` в текущем
+окружении эту роль не содержит.
 
 Физических мест Council остаётся три (`alpha`/`beta`/`gamma`); четыре
-upstream-места `reasoning`/`kimi`/`qwen`/`glm` не синтезируются, четвёртое
-место не выдумывается. Если R7b затрагивает больше примерно шести файлов или
-ломает host-row-audit, он откладывается и R7a остаётся единственным коммитом.
+upstream-места `reasoning`/`kimi`/`qwen`/`glm` не синтезируются и остаются
+warning+skip.
+
+Отложенный gap: settings card не отображает config-defined custom agents
+(`media-gen`). Snapshot карточки строится из DSH baseline
+(`preset/defaults.json`), где ключа `agents` нет; расширение схемы и
+profile persistence под custom agents в R7b не входит. Runtime-поддержка
+(compile, mount, resolve, MCP/persona) полная; UI-блок для custom agents
+остаётся отдельной задачей.
 
 ## Проверки
 

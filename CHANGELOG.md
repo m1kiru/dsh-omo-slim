@@ -29,6 +29,15 @@ Initial DSH port and v1 documentation, consolidating the R0-R3 implementation.
   appends to the package. The bundled upstream-shaped document is translated to
   DSH role routes at load time; inert keys remain unchanged. Live
   `~/.config/opencode` config and prompt files are no longer read.
+- **R7b: config-defined custom agents.** A non-empty root `agents.<id>` outside
+  the fixed roster now compiles into a real role tool (`media-gen` →
+  `subagent_media_gen`). The selected preset supplies the route and the root
+  definition supplies persona and traits. Bundled custom agents mount statically
+  with the fixed roster as route-free shells so profile edits take effect per
+  request; user-defined custom agents become mounted after a preset-registration
+  restart. Custom agents are runtime-only in this release: the settings card
+  does not render them yet (its schema carries the DSH baseline document, not
+  the bundled `agents` block).
 
 ## Compatibility
 

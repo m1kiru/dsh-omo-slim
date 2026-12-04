@@ -98,7 +98,7 @@ test('mounted rows carry one tool per non-orchestrator role', () => {
   const rows = mountRoleRows();
   assert.deepEqual(rows.map((row) => row.id), [
     'explorer', 'oracle', 'designer', 'fixer', 'observer',
-    ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID,
+    ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID, 'media-gen',
   ]);
   assert.equal(rows.some((row) => row.id === 'orchestrator'), false);
   for (const row of rows) {
@@ -106,7 +106,21 @@ test('mounted rows carry one tool per non-orchestrator role', () => {
     assert.equal(row.config.definition.roleId, row.id);
     assert.equal(typeof row.config.definition.persona, 'string');
     assert.ok(row.config.definition.persona.length > 0);
+    if (row.id === 'media-gen') {
+      assert.equal(row.config.definition.custom, true);
+      assert.equal(row.config.definition.toolName, 'subagent_media_gen');
+      assert.equal(row.config.model, undefined, 'custom shell rows are route-free');
+    }
   }
+});
+
+test('bundled custom agents mount as route-free shells', () => {
+  const rows = mountRoleRows();
+  const mediaGen = rows.find((row) => row.id === 'media-gen');
+  assert.equal(mediaGen.config.definition.custom, true);
+  assert.equal(mediaGen.config.definition.toolName, 'subagent_media_gen');
+  assert.equal(mediaGen.config.model, undefined, 'the live route is resolved per request, not pinned at mount');
+  assert.equal(mediaGen.config.definition.route, undefined, 'a pinned definition route would shadow the live profile');
 });
 
 test('protected roles stay enabled even when listed in disabled_agents', () => {

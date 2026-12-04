@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compilePatch, routeFromModel, SEAT_ROLE_IDS } from '../compile.js';
+import { compilePatch, roleToolName, customAgentIds, routeFromModel, SEAT_ROLE_IDS } from '../compile.js';
 
 const servers = { context7: {}, gh_grep: {}, exa: {} };
 
@@ -247,4 +247,55 @@ test('routeFromModel handles the supported shapes', () => {
   assert.deepEqual(routeFromModel('x', { model: 'p/m', variant: 'low' }), { provider: 'p', model: 'm', variant: 'low' });
   assert.deepEqual(routeFromModel('x', { model: [{ id: 'p/m', variant: 'high' }] }), { provider: 'p', model: 'm', variant: 'high' });
   assert.equal(routeFromModel('x', {}), null);
+});
+
+test('roleToolName normalizes separators and drops other characters', () => {
+  assert.equal(roleToolName('media-gen'), 'subagent_media_gen');
+  assert.equal(roleToolName('Media.Gen'), 'subagent_media_gen');
+  assert.equal(roleToolName('a--b'), 'subagent_a_b');
+  assert.equal(roleToolName('a b/c'), 'subagent_a_b_c');
+  assert.equal(roleToolName('UPPER'), 'subagent_upper');
+});
+
+test('customAgentIds keeps non-empty root definitions outside the fixed roster', () => {
+  assert.deepEqual(customAgentIds({
+    'media-gen': { model: 'p/m' },
+    oracle: { model: 'p/m' },
+    council: { model: 'p/m' },
+    councillor: { model: 'p/m' },
+    empty: {},
+    list: [],
+  }), ['media-gen']);
+});
+
+test('compilePatch emits a custom role row after the council rows', () => {
+  const rows = compilePatch({
+    mcpServers: servers,
+    council: { seats: [{ id: 'alpha' }, { id: 'beta' }] },
+    agents: {
+      orchestrator: { model: 'p/main' },
+      'media-gen': {
+        model: 'p/image',
+        temperature: 0.2,
+        description: 'Image generation',
+        prompt: 'You are media-gen.',
+        mcps: ['context7'],
+      },
+    },
+  });
+  const ids = rows.map((row) => row.id);
+  assert.equal(ids.at(-1), 'media-gen');
+  const row = byId(rows)['media-gen'].config;
+  assert.equal(row.definition.custom, true);
+  assert.equal(row.definition.toolName, 'subagent_media_gen');
+  assert.equal(row.definition.description, 'Image generation');
+  assert.equal(row.persona, 'You are media-gen.', 'the prompt is the persona');
+  assert.equal(row.model, 'p/image');
+  assert.equal(row.temperature, 0.2);
+  assert.deepEqual(row.mcps, ['context7']);
+});
+
+test('a custom role falls back to its description when no prompt is given', () => {
+  const rows = compilePatch({ agents: { 'media-gen': { description: 'Image generation' } } });
+  assert.equal(byId(rows)['media-gen'].config.persona, 'Image generation');
 });

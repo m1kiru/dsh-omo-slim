@@ -23,7 +23,10 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readHostConfig } from '../lib/config-settings.js';
-import { compilePatch, resolveConfig as resolveEngineConfig, resolvePromptPaths, validateConfig as validateEngineConfig, parseJsonc } from '../engine/index.js';
+import {
+  compilePatch, customAgentIds, resolveConfig as resolveEngineConfig, resolvePromptPaths, roleToolName,
+  validateConfig as validateEngineConfig, parseJsonc,
+} from '../engine/index.js';
 import { PERSONAS } from './personas.js';
 import {
   COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, ROSTER, UPSTREAM_ROLE_IDS,
@@ -82,6 +85,10 @@ export function bindProfileContext(ctx, profileId) {
 
 function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function freeze(value) {
@@ -492,11 +499,19 @@ function toEngineConfig(defaults, user, warnings = []) {
   const userAgents = user.agents && typeof user.agents === 'object' && !Array.isArray(user.agents)
     ? user.agents
     : {};
-  const ignoredAgentIds = Object.keys(userAgents).filter((roleId) => !ROSTER.includes(roleId));
-  for (const roleId of ignoredAgentIds) {
+  const userCustomAgentIds = customAgentIds(userAgents);
+  const knownAgentIds = new Set([...ROSTER, ...userCustomAgentIds]);
+  for (const roleId of Object.keys(userAgents).filter((id) => !knownAgentIds.has(id))) {
     warnings.push({
       path: 'agents.' + roleId,
-      message: 'agent "' + roleId + '" is not available in the DSH roster; skipping it',
+      message: 'agent "' + roleId + '" has no definition and is not available in the DSH roster; skipping it',
+    });
+  }
+  const ignoredPresetRoleIds = Object.keys(userRoles).filter((roleId) => !knownAgentIds.has(roleId));
+  for (const roleId of ignoredPresetRoleIds) {
+    warnings.push({
+      path: 'presets.' + presetName + '.' + roleId,
+      message: 'role "' + roleId + '" has no agent definition and is not available in the DSH roster; skipping it',
     });
   }
   const rawUserCouncilPresets = user.council?.presets;
@@ -551,6 +566,19 @@ function toEngineConfig(defaults, user, warnings = []) {
     validateRole(seatRoleId, entry, mcpServers, warnings);
     if (userRoles[seatRoleId]?.enabled === undefined && seatEntry?.enabled === undefined) delete entry.enabled;
     agents[seatRoleId] = toAgent(entry);
+  }
+
+  // Config-defined agents are role definitions, not edits to the fixed roster.
+  // The selected preset supplies model/skills/MCP fields; the root agent owns
+  // prompt, description, permissions and other agent-level traits.
+  for (const roleId of userCustomAgentIds) {
+    const root = userAgents[roleId];
+    const presetEntry = userRoles[roleId];
+    const advanced = advancedRoles[roleId];
+    const entry = foldRole(roleId, root, presetEntry, advanced);
+    validateRole(roleId, entry, mcpServers, warnings);
+    rawAgents[roleId] = entry;
+    agents[roleId] = toAgent(entry);
   }
 
   /** @type {Record<string, unknown>} */
@@ -773,11 +801,39 @@ export function resolveConfig(rawText) {
   };
 }
 
+let cachedBundledCustomRoles;
+/**
+ * Config-defined agent definitions the package document ships. They are
+ * statically registered with the role tools, while their selected route and
+ * other live settings are read later from loadConfig() for each request.
+ * @returns {Array<{roleId: string, toolName: string, description: string, persona: string}>}
+ */
+export function bundledCustomRoles() {
+  if (cachedBundledCustomRoles !== undefined) return cachedBundledCustomRoles;
+  const bundled = readJsonc(BUNDLED_CONFIG_PATH);
+  const agents = isRecord(bundled.agents) ? bundled.agents : {};
+  cachedBundledCustomRoles = customAgentIds(agents).map((roleId) => {
+    const agent = agents[roleId];
+    const description = typeof agent.description === 'string' && agent.description.length > 0
+      ? agent.description
+      : roleId;
+    const persona = typeof agent.prompt === 'string' && agent.prompt.length > 0
+      ? agent.prompt
+      : description;
+    return { roleId, toolName: roleToolName(roleId), description, persona };
+  });
+  return cachedBundledCustomRoles;
+}
+
 /**
  * Rows to mount for every profile. Council seats are forced active so the
  * seat and synthesizer tools exist regardless of the profile's current seat
  * selection; role-mcp and roles.js gate them at runtime from the live config.
- * `disabled` flags are stripped for the same reason.
+ * `disabled` flags are stripped for the same reason. Bundled custom agents
+ * mount as route-free shells: the live route is resolved per request so a
+ * profile edit is never shadowed by the mount-time snapshot. Bundled custom agents
+ * mount as route-free shells: the live route is resolved per request so a
+ * profile edit is never shadowed by the mount-time snapshot.
  */
 export function mountRoleRows(options = {}) {
   const defaults = readDefaults();
@@ -786,9 +842,27 @@ export function mountRoleRows(options = {}) {
     seats: COUNCILLOR_ROLE_IDS.map((roleId) => ({ id: roleId.replace(/^councillor-/, '') })),
   };
   const compiled = compileDocument(engineConfig, options);
-  return compiled.rows
-    .filter((row) => row.id !== 'orchestrator')
-    .map(({ disabled, ...row }) => row);
+  const rows = compiled.rows.filter((row) => row.id !== 'orchestrator');
+  const rolePluginName = rows.find((row) => row.id === 'explorer')?.name ?? 'dsh-omo-slim/roles';
+  for (const role of bundledCustomRoles()) {
+    rows.push({
+      id: role.roleId,
+      name: rolePluginName,
+      config: {
+        provider: 'spawn',
+        backgroundMode: 'continuable',
+        maxDepth: 1,
+        definition: {
+          roleId: role.roleId,
+          toolName: role.toolName,
+          custom: true,
+          description: role.description,
+          persona: role.persona,
+        },
+      },
+    });
+  }
+  return rows.map(({ disabled, ...row }) => row);
 }
 
 /**
@@ -991,6 +1065,7 @@ export function validateConfigDocument(doc) {
 
 export function resetConfigForTests() {
   cachedDefaults = undefined;
+  cachedBundledCustomRoles = undefined;
 }
 
 export { PROFILE_SNAPSHOT_NAME, RUNTIME_DEFAULTS };

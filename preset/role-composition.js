@@ -23,9 +23,9 @@
 
 import { hostImport } from './bridge.js';
 import { loadConfig, bindProfileContext } from './config.js';
-import { PERSONAS } from './personas.js';
 import {
-  ROLE_TABLE, composeRolePersona, effectiveRoleFilter, fitFilterToKnown, isSubagent, roleIdForAgent,
+  composeRolePersona, effectiveRoleFilter, fitFilterToKnown, isSubagent, roleDefinition, roleIdForAgent,
+  rolePersonaBody,
 } from './roles.js';
 
 export const name = 'omds-role-composition';
@@ -57,7 +57,7 @@ export function roleFilter(roleId, roleConfig = {}, definition = {}) {
 export async function composeChild(agent, ctx, scopeOf) {
   if (!isSubagent(agent) || applied.has(agent)) return 'skipped';
   const roleId = roleIdForAgent(agent);
-  if (roleId === undefined || ROLE_TABLE[roleId] === undefined) return 'skipped';
+  if (roleId === undefined || roleDefinition(roleId, ctx) === undefined) return 'skipped';
   const preset = loadConfig(ctx);
   const roleConfig = preset.roles[roleId] ?? {};
   // `enabled` gates whether the delegation TOOL is mounted, not what an
@@ -66,7 +66,7 @@ export async function composeChild(agent, ctx, scopeOf) {
   // an unconstrained child: skipping here was a fail-open permission hole.
   applied.add(agent);
 
-  const section = composeRolePersona(roleId, roleConfig.persona ?? PERSONAS[roleId], roleConfig.personaAppend, undefined);
+  const section = composeRolePersona(roleId, rolePersonaBody(roleId, roleConfig), roleConfig.personaAppend, undefined);
   try {
     agent.ctx.systemPrompt.section({
       name: 'deployment:persona-prefix',

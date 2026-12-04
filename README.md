@@ -84,11 +84,11 @@ the live OpenCode config directory. `presets.<name>.<role>` entries become the c
 shape, the first `provider/model` entry (and its `variant`) becomes the route,
 and every other key passes through unchanged. Inert OpenCode-only keys
 (`fallback`, OpenCode-only tool names) are preserved verbatim, not executed.
-The DSH compiler warns and skips agent names outside its roster, council-seat
-names outside `alpha`/`beta`/`gamma`, and MCP server names not declared by the
-host. The shipped document therefore produces four `council.presets` warnings
-(`reasoning`, `kimi`, `qwen`, `glm`) and one `agents.media-gen` warning until
-R7b teaches the compiler about custom agents.
+The package document may also define custom agents at the top-level `agents` key. A non-empty `agents.<id>` definition outside the fixed roster creates a `subagent_<id>` role tool, with punctuation normalized to underscores (for example, `media-gen` becomes `subagent_media_gen`). The root definition supplies persona and traits; the selected `presets.<name>.<id>` entry supplies the model route, skills and MCPs. A preset entry without a root agent definition is skipped with a warning.
+
+Bundled custom role tools are statically registered with the preset, but their routes and permissions are resolved from the active profile for each request. User-defined custom roles compile into the configuration but become available as mounted tools after the preset registration restarts. Custom agents are runtime-only for now: the settings card does not render them, because the card schema carries the DSH baseline document, not the bundled `agents` block.
+
+The shipped document therefore continues to report four `council.presets` warnings (`reasoning`, `kimi`, `qwen`, `glm`); `media-gen` is now compiled as a custom role rather than reported as an unknown agent.
 
 The document shape is validated by `engine/schema.js`
 (`validateConfig`). It recognises 32 top-level keys:

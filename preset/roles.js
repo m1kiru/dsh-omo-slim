@@ -17,8 +17,9 @@
 
 import { hostImport } from './bridge.js';
 import { patchRoleTool, patchRoleSection } from './role-wording.js';
-import { loadConfig, bindProfileContext } from './config.js';
+import { loadConfig, bindProfileContext, bundledCustomRoles } from './config.js';
 import { PERSONAS } from './personas.js';
+import { ROLE_IDS as FIXED_ROLE_IDS } from './role-ids.js';
 
 /** Cordis plugin name. */
 export const name = 'omds-role-subagent';
@@ -102,9 +103,59 @@ export const ROLE_TABLE = Object.freeze({
   }),
 });
 
-/** Every role id, in table order. */
-export function roleIds() {
-  return Object.keys(ROLE_TABLE);
+function isFixedRoleId(roleId) {
+  return FIXED_ROLE_IDS.includes(roleId) || roleId === 'orchestrator' || roleId === 'councillor';
+}
+
+function roleDefinitionFromConfig(roleId, ctx) {
+  if (typeof roleId !== 'string') return undefined;
+  try {
+    const loaded = loadConfig(ctx);
+    const role = loaded.roles[roleId];
+    const compiled = loaded.rows.find((entry) => entry.id === roleId)?.config?.definition;
+    if (role && compiled?.custom === true) {
+      return Object.freeze({
+        roleId,
+        toolName: compiled.toolName,
+        title: roleId,
+        description: compiled.description ?? roleId,
+      });
+    }
+  } catch {
+    // Fall through: the static shell still serves a bundled custom role when
+    // the selected user document does not include it.
+  }
+  const bundled = bundledCustomRoles().find((entry) => entry.roleId === roleId);
+  return bundled === undefined ? undefined : Object.freeze({
+    roleId,
+    toolName: bundled.toolName,
+    title: roleId,
+    description: bundled.description,
+  });
+}
+
+/** Dynamic role facts from the effective package/user document. */
+export function roleDefinition(roleId, ctx) {
+  if (typeof roleId !== 'string') return undefined;
+  return isFixedRoleId(roleId) ? ROLE_TABLE[roleId] : roleDefinitionFromConfig(roleId, ctx);
+}
+
+function customRoleIds(ctx) {
+  let loadedIds = [];
+  try {
+    const loaded = loadConfig(ctx);
+    loadedIds = loaded.rows.filter((row) => row.config?.definition?.custom === true).map((row) => row.id);
+  } catch {
+    // Static shells remain available if a live user document is temporarily
+    // unreadable; the next request can still use the bundled role definition.
+  }
+  return [...new Set([...bundledCustomRoles().map((entry) => entry.roleId), ...loadedIds])];
+}
+
+/** Every role id, including config-defined agents, in mount order. */
+export function roleIds(ctx) {
+  const custom = customRoleIds(ctx);
+  return [...Object.keys(ROLE_TABLE).filter((id) => !custom.includes(id)), ...custom];
 }
 
 /**
@@ -112,7 +163,7 @@ export function roleIds() {
  */
 export function advertisedRoles() {
   return roleIds().map((roleId) => {
-    const row = ROLE_TABLE[roleId];
+    const row = roleDefinition(roleId);
     let resolved;
     try {
       resolved = loadConfig().roles[roleId] ?? {};
@@ -122,6 +173,21 @@ export function advertisedRoles() {
     const flag = resolved.enabled === false ? ' (disabled)' : '';
     return row.toolName + ' <- ' + row.title + flag;
   }).join('; ');
+}
+
+/**
+ * The static persona body for a role: the live one from the effective config,
+ * else a shipped roster persona, else the bundled custom-agent prompt. A
+ * config-defined agent mounted as a static shell has no roster persona, and an
+ * active user document without that agent still has to produce a usable child.
+ * @param roleId
+ * @param roleConfig - one role entry from the merged configuration.
+ * @returns the body text, or undefined when the role has none.
+ */
+export function rolePersonaBody(roleId, roleConfig = {}) {
+  if (text(roleConfig.persona)) return roleConfig.persona;
+  if (text(PERSONAS[roleId])) return PERSONAS[roleId];
+  return bundledCustomRoles().find((entry) => entry.roleId === roleId)?.persona;
 }
 
 function text(value) {
@@ -142,7 +208,7 @@ function joinSections(parts) {
  * historical behavior. `deny` is the union of row and user lists and wins.
  */
 export function effectiveRoleFilter(roleId, roleConfig = {}, definition = {}) {
-  const row = ROLE_TABLE[roleId] ?? {};
+  const row = roleDefinition(roleId) ?? {};
   if (row.synthesisOnly === true) return { allow: [] };
   const arrayOf = (value) => (Array.isArray(value) && value.length > 0 ? value : undefined);
   const userAllow = arrayOf(roleConfig.tools);
@@ -203,7 +269,7 @@ export function roleIdFromLabel(label) {
   const at = label.indexOf(ROLE_LABEL_SEPARATOR);
   if (at <= 0) return undefined;
   const candidate = label.slice(0, at);
-  return ROLE_TABLE[candidate] === undefined ? undefined : candidate;
+  return roleDefinition(candidate) === undefined ? undefined : candidate;
 }
 
 /**
@@ -222,7 +288,7 @@ export function roleIdFromEvents(events) {
     if (at < 0) continue;
     const tail = persona.slice(at + ROLE_MARKER_PREFIX.length);
     const match = /^[a-z][a-z0-9_-]*/.exec(tail);
-    if (match !== null && ROLE_TABLE[match[0]] !== undefined) return match[0];
+    if (match !== null && roleDefinition(match[0]) !== undefined) return match[0];
   }
   return undefined;
 }
@@ -234,7 +300,7 @@ export function roleIdForAgent(agent) {
   const options = agent?.options;
   if (options !== null && options !== undefined && typeof options === 'object') {
     const declared = options.dshRoleId;
-    if (text(declared) && ROLE_TABLE[declared] !== undefined) return declared;
+    if (text(declared) && roleDefinition(declared) !== undefined) return declared;
   }
   const session = agent?.session;
   const events = typeof session?.ownEvents === 'function' ? session.ownEvents()
@@ -293,9 +359,9 @@ export function resolveRole(config, ctx) {
     throw new Error('dsh-omo-slim: a role row needs a config object with a `definition`');
   }
   const definition = config.definition ?? {};
-  const row = ROLE_TABLE[definition.roleId];
+  const row = roleDefinition(definition.roleId, ctx);
   if (row === undefined) {
-    throw new Error('dsh-omo-slim: unknown role "' + String(definition.roleId) + '"; known roles: ' + roleIds().join(', '));
+    throw new Error('dsh-omo-slim: unknown role "' + String(definition.roleId) + '"; known roles: ' + roleIds(ctx).join(', '));
   }
   let live = {};
   try {
@@ -335,7 +401,14 @@ export function resolveRole(config, ctx) {
 
   const persona = composeRolePersona(
     row.roleId,
-    definition.persona ?? PERSONAS[row.roleId],
+    // A statically mounted custom role carries the bundled body as a mount-time
+    // snapshot, so a live prompt override must win over it; a compiled roster
+    // row's definition persona already IS the live value.
+    rolePersonaBody(row.roleId, {
+      persona: definition.custom === true
+        ? (live.persona ?? definition.persona)
+        : (definition.persona ?? live.persona),
+    }),
     live.personaAppend ?? config.personaAppend,
     undefined,
   );

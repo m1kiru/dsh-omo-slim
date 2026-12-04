@@ -28,6 +28,8 @@ export {
   SEAT_IDS,
   SEAT_ROLE_IDS,
   routeFromModel,
+  roleToolName,
+  customAgentIds,
 } from './compile.js';
 export {
   ACP_AGENT_DEFAULTS,

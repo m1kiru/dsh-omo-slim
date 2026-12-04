@@ -366,7 +366,7 @@ test('the preset declares one role tool per advertised role', async () => {
   );
   for (const row of roleRows) {
     const roleId = row.config.definition.roleId;
-    const table = roles.ROLE_TABLE[roleId];
+    const table = roles.roleDefinition(roleId);
     assert.equal(row.id, 'tool-' + table.toolName.replace(/_/g, '-'), 'tool row id for ' + roleId);
     const body = String(row.config.definition.persona ?? '');
     assert.ok(body.trim().length > 0, roleId + ' declares a role body');

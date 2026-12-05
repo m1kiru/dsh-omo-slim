@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- A partial role entry in the user document no longer discards the shipped
+  route, `mcps` and `skills` of the `default` / `opencode-free` presets. Custom
+  agents, council and `disabled_*` blocks of the bundle apply under them.
+- Empty `tools` / `deny` / `mcps` lists filled in by the host settings schema are
+  no longer treated as user values (runtime and settings card).
+- The settings card shows the shipped routes and MCP grants, and an untouched
+  bundled preset writes nothing.
+- `deepwork-goal` no longer reads `ctx.goals` without injecting it.
+- Role MCP names are no longer dropped because the document declares no
+  connection for them.
+- Council seat entries no longer produce "no agent definition" warnings.
+
+### Changed
+- Under a bundled preset, a subagent can call only the MCP servers in its
+  `mcps` list (`tools.guard`). The orchestrator is not restricted.
+- A server the host already offers is inherited instead of being mounted a
+  second time for the role.
+
 ## 0.1.0
 
 Initial DSH port and v1 documentation, consolidating the R0-R3 implementation.

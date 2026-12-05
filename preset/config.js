@@ -377,6 +377,72 @@ function collectDocument(ctx) {
   return { doc, source: BUNDLED_CONFIG_PATH, adapterWarnings: warnings };
 }
 
+/**
+ * One role: the user's keys over the shipped ones. A user route replaces the
+ * shipped route as a whole, variant included.
+ */
+function layerRole(base, overlay) {
+  if (!isRecord(base) || !isRecord(overlay)) return overlay ?? base;
+  const inherited = { ...base };
+  if (overlay.provider !== undefined || overlay.model !== undefined) {
+    delete inherited.provider;
+    delete inherited.model;
+    delete inherited.variant;
+  }
+  return { ...inherited, ...overlay };
+}
+
+/**
+ * The shipped presets in the settings card's vocabulary, with the enabled state
+ * the runtime gives an unconfigured role, so an untouched card writes nothing.
+ */
+export function bundledCardDefaults() {
+  const bundled = translateOpenCodeDocument(readJsonc(BUNDLED_CONFIG_PATH));
+  const mcpNames = new Set(Object.keys(readDefaults().mcpServers ?? {}));
+  const presets = Object.fromEntries(Object.entries(bundled.presets ?? {}).map(([name, preset]) => [name,
+    Object.fromEntries(['orchestrator', ...ROLE_IDS].map((roleId) => {
+      for (const server of preset[roleId]?.mcps ?? []) mcpNames.add(server);
+      const seat = COUNCILLOR_ROLE_IDS.includes(roleId);
+      return [roleId, {
+        enabled: !seat && !FORCE_DISABLED_ROLES.has(roleId),
+        ...(seat || roleId === 'council' ? { mcps: [] } : {}),
+        ...clone(preset[roleId]),
+      }];
+    }))]));
+  return { presets, mcpNames: [...mcpNames] };
+}
+
+/**
+ * Layer the winning document over the bundled one. Named presets merge role by
+ * role. The remaining bundled blocks (custom agents, council, disabled lists)
+ * apply only while a bundled preset is selected, so other presets keep their
+ * own behavior.
+ */
+function layerOverBundle(bundled, doc, presetName) {
+  const bundledPresets = bundled.presets ?? {};
+  const docPresets = doc.presets ?? {};
+  const presets = {};
+  for (const name of new Set([...Object.keys(bundledPresets), ...Object.keys(docPresets)])) {
+    const base = bundledPresets[name];
+    const overlay = docPresets[name];
+    if (!isRecord(base) || !isRecord(overlay)) {
+      presets[name] = overlay ?? base;
+      continue;
+    }
+    presets[name] = Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(overlay)])]
+      .map((roleId) => [roleId, layerRole(base[roleId], overlay[roleId])]));
+  }
+  const bundledActive = bundledPresets[presetName] !== undefined;
+  if (!bundledActive) return { effectiveDocument: { ...doc, presets }, bundledActive };
+  const { presets: _presets, preset: _preset, roles: _roles, $schema: _schema, ...shipped } = bundled;
+  const authored = Object.fromEntries(Object.entries(doc).filter(([, value]) => value !== undefined));
+  const agents = { ...(shipped.agents ?? {}), ...(authored.agents ?? {}) };
+  return {
+    effectiveDocument: { ...shipped, ...authored, presets, ...(Object.keys(agents).length > 0 ? { agents } : {}) },
+    bundledActive,
+  };
+}
+
 function selectPresetName(defaults, user) {
   const name = typeof user.preset === 'string' && user.preset.length > 0 ? user.preset : defaults.preset;
   if (typeof user.preset === 'string' && user.preset.length > 0
@@ -500,7 +566,7 @@ function toEngineConfig(defaults, user, warnings = []) {
     ? user.agents
     : {};
   const userCustomAgentIds = customAgentIds(userAgents);
-  const knownAgentIds = new Set([...ROSTER, ...userCustomAgentIds]);
+  const knownAgentIds = new Set([...ROSTER, ...COUNCILLOR_ROLE_IDS, ...userCustomAgentIds]);
   for (const roleId of Object.keys(userAgents).filter((id) => !knownAgentIds.has(id))) {
     warnings.push({
       path: 'agents.' + roleId,
@@ -660,12 +726,8 @@ function validateRole(roleId, role) {
   if (role.mcps !== undefined && !Array.isArray(role.mcps)) {
     throw new Error('dsh-omo-slim: ' + roleId + '.mcps must be an array');
   }
-  // `mcpServers` describes connection shapes, not which servers the host
-  // actually manages. Roster filtering belongs to the engine compiler, which
-  // prefers the live host registry (`mcpManager.list()`) and fails open when it
-  // has none; `role-mcp` then narrows the list against mounted host servers.
-  // Dropping names here would discard servers the host does manage but the
-  // document does not declare.
+  // `mcpServers` describes connection shapes, not which servers the host has:
+  // a profile may declare them as its own dsh-mcp-client rows. Names are kept.
   if (Array.isArray(role.mcps)) {
     role.mcps = role.mcps.filter((name) => typeof name === 'string');
   }
@@ -684,34 +746,7 @@ function validateServer(name, server) {
   }
 }
 
-/**
- * Names the host's MCP manager currently exposes, or undefined when the
- * registry is unavailable (no manager, un-injected ctx, or a not-yet-populated
- * registry). `loadConfig` uses this as the compile-time roster; `role-mcp`
- * uses it as the runtime allowlist so a role never mounts a server the host
- * does not have.
- * @param {object} [ctx]
- * @returns {string[]|undefined}
- */
-export function hostMcpNames(ctx) {
-  try {
-    // A normal `ctx` Proxy enforces injected property reads. Cordis contexts
-    // expose `get(name)` as the supported service lookup, so call it directly.
-    const listed = typeof ctx?.get === 'function' ? ctx.get('mcpManager')?.list?.() : undefined;
-    if (Array.isArray(listed)) {
-      const names = [...new Set(listed
-        .filter((entry) => entry?.configured !== false && typeof entry?.name === 'string')
-        .map((entry) => entry.name))];
-      // An empty registry can mean "nothing registered yet" during startup.
-      // Treat it as unknown so the list fails open; `role-mcp` narrows at mount.
-      return names.length > 0 ? names : undefined;
-    }
-  } catch {
-    // Compile without the host roster; role-mcp applies the final runtime filter.
-  }
-  return undefined;
-}
-
+/** Run the engine pipeline and compile rows for one engine document. */
 function compileDocument(engineConfig, options = {}, adapterWarnings = []) {
   const resolved = resolveEngineConfig(engineConfig);
   if (!resolved.valid) {
@@ -743,7 +778,6 @@ function compileDocument(engineConfig, options = {}, adapterWarnings = []) {
     presetName: 'OMO Slim',
     rolePluginName: options.rolePluginName,
     modelMaxTokens: options.modelMaxTokens,
-    availableMcps: options.availableMcps,
   });
   return {
     config: resolved.resolvedConfig,
@@ -897,38 +931,19 @@ export function mountRoleRows(options = {}) {
 export function loadConfig(ctx) {
   const defaults = readDefaults();
   const { doc, source, profileId, adapterWarnings: sourceWarnings = [] } = collectDocument(ctx);
-  // R9: the bundled document is the base layer for named presets and the
-  // winning user document is the overlay, so the shipped presets (`default`,
-  // `opencode-free`) stay selectable even when a profile snapshot supplies only
-  // one preset. Agents and MCP connections keep the winning channel's behavior;
-  // only the preset table is merged. The source still reports the winning user
-  // channel.
+  // The bundled document is the base layer for the omo-slim presets it ships,
+  // and the winning user document is the overlay, so those presets stay
+  // selectable and a partial entry never discards the shipped route and grants.
   const adapterWarnings = [...sourceWarnings];
   const bundledDocument = translateOpenCodeDocument(readJsonc(BUNDLED_CONFIG_PATH), adapterWarnings);
-  const bundledPresets = bundledDocument.presets ?? {};
-  const docPresets = doc.presets ?? {};
-  // Merge role by role inside each named preset: the bundle supplies every
-  // shipped role, the user document overrides only the keys it names. A shallow
-  // preset-level spread would drop the rest of a bundled preset the moment the
-  // user overrides one role in it.
-  const mergedPresets = {};
-  for (const name of new Set([...Object.keys(bundledPresets), ...Object.keys(docPresets)])) {
-    const base = bundledPresets[name];
-    const overlay = docPresets[name];
-    const baseIsTable = base && typeof base === 'object' && !Array.isArray(base);
-    const overlayIsTable = overlay && typeof overlay === 'object' && !Array.isArray(overlay);
-    mergedPresets[name] = baseIsTable && overlayIsTable
-      ? { ...base, ...overlay }
-      : overlay ?? base;
-  }
-  const effectiveDocument = { ...doc, presets: mergedPresets };
+  const { effectiveDocument, bundledActive } = layerOverBundle(
+    bundledDocument, doc, typeof doc.preset === 'string' && doc.preset !== '' ? doc.preset : defaults.preset);
   const presetNames = [...new Set([
     ...Object.keys(defaults.presets ?? {}),
     ...Object.keys(effectiveDocument.presets ?? {}),
   ])];
   const engineConfig = toEngineConfig(defaults, effectiveDocument, adapterWarnings);
-  const availableMcps = hostMcpNames(ctx);
-  const compiled = compileDocument(engineConfig, { availableMcps }, adapterWarnings);
+  const compiled = compileDocument(engineConfig, {}, adapterWarnings);
   const roles = rolesFromRows(compiled.rows, compiled.config?.presets?.[engineConfig.preset]?.agents);
   // The orchestrator is not a mounted role row; its effective document is the
   // shipped preset entry overlaid by the user's entry, exactly like upstream.
@@ -950,6 +965,8 @@ export function loadConfig(ctx) {
   // internals without changing the historical public config shape.
   Object.defineProperties(document, {
     presetNames: { value: presetNames, enumerable: false },
+    // Per-role MCP grants are enforced for the omo-slim presets only.
+    mcpGrants: { value: bundledActive, enumerable: false },
     config: { value: compiled.config, enumerable: false },
     effectiveAgents: { value: compiled.effectiveAgents, enumerable: false },
     warnings: { value: compiled.warnings, enumerable: false },

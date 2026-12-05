@@ -725,7 +725,10 @@ window.__ModuleLoader__.load({
       // Profile overlays are resolved against `base`, but the bundled profile's
       // `value` may be the only place with declarations. Either source counts
       // as declared; a name in neither is not selectable.
-      const declaredServers = value?.mcpServers ?? base?.mcpServers ?? {};
+      const declaredServers = {
+        ...Object.fromEntries((base?.mcpNames ?? []).map((name) => [name, true])),
+        ...(value?.mcpServers ?? base?.mcpServers ?? {}),
+      };
       const roles = {};
       for (const roleId of ROLE_IDS) {
         const presetRole = value?.presets?.[presetName]?.[roleId] ?? {};
@@ -878,6 +881,38 @@ window.__ModuleLoader__.load({
       return current === presetName ? [] : [{ op: 'set', path: ['preset'], value: presetName }];
     }
 
+    // ----------------------------------------------------- bundled layer
+    /** Mirror of the host-side filter: the schema fills absent lists with []. */
+    function stripFilledLists(document, authored) {
+      if (!document || typeof document !== 'object') return document;
+      const out = cloneJson(document);
+      const strip = (entry, own) => {
+        if (!entry || typeof entry !== 'object') return;
+        for (const key of ['tools', 'deny', 'mcps']) {
+          if (Array.isArray(entry[key]) && entry[key].length === 0 && own?.[key] === undefined) delete entry[key];
+        }
+      };
+      const stripRoles = (roles, own) => {
+        for (const [roleId, entry] of Object.entries(roles ?? {})) strip(entry, own?.[roleId]);
+      };
+      for (const [name, preset] of Object.entries(out.presets ?? {})) stripRoles(preset, authored?.presets?.[name]);
+      stripRoles(out.roles, authored?.roles);
+      return out;
+    }
+
+    /** Put the shipped omo-slim presets under the host's factory base. */
+    function withBundled(base, bundled) {
+      if (!bundled) return base;
+      const presets = { ...(base?.presets ?? {}) };
+      for (const [name, roles] of Object.entries(bundled.presets ?? {})) {
+        presets[name] = { ...roles };
+        for (const [roleId, entry] of Object.entries(base?.presets?.[name] ?? {})) {
+          presets[name][roleId] = { ...roles[roleId], ...entry };
+        }
+      }
+      return { ...base, presets, mcpNames: bundled.mcpNames ?? [] };
+    }
+
     // ----------------------------------------------------- profile helpers
     /** Extract a raw profile config document from a roster payload entry. */
     function profileConfig(value) {
@@ -908,7 +943,10 @@ window.__ModuleLoader__.load({
      * profile. The host is authoritative for names, defaults and revisions.
      */
     function normalizeProfileRoster(base, payload) {
-      const initial = initialProfileRoster(base);
+      const initial = {
+        ...initialProfileRoster(base),
+        ...(payload?.bundled ? { bundled: payload.bundled } : {}),
+      };
       const incoming = Array.isArray(payload) ? payload : payload?.profiles;
       if (!Array.isArray(incoming)) return initial;
       const presetNames = Array.isArray(payload?.presetNames)
@@ -966,6 +1004,7 @@ window.__ModuleLoader__.load({
         })),
         presetNames,
         defaultProfileId,
+        ...(initial.bundled ? { bundled: initial.bundled } : {}),
       };
     }
 
@@ -1797,9 +1836,12 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { loadModels(); }, [loadModels]);
 
       const writable = snap.writable === true;
-      const effective = snap.value ?? EMPTY_EFFECTIVE;
-      const base = snap.base ?? EMPTY_BASE;
       const user = snap.user ?? EMPTY_USER;
+      const effective = snap.value ? stripFilledLists(snap.value, user) : EMPTY_EFFECTIVE;
+      // Effects depend on the host object; the editor reads it with the
+      // shipped presets underneath.
+      const hostBase = snap.base ?? EMPTY_BASE;
+      const base = withBundled(hostBase, roster.bundled);
       // Profiles persist a delta against the BUNDLED defaults (not against
       // the profile's own saved snapshot): with the wrong baseline a second
       // save rewrites profile.json and silently drops fields that matched
@@ -1810,19 +1852,19 @@ window.__ModuleLoader__.load({
       const refreshRoster = React.useCallback(() => {
         if (!profileAdapter) return Promise.resolve();
         return profileAdapter.list().then((payload) => {
-          setRoster(normalizeProfileRoster(base, payload));
+          setRoster(normalizeProfileRoster(hostBase, payload));
           setProfileError(undefined);
         }).catch(() => {
-          setRoster(initialProfileRoster(base));
+          setRoster(initialProfileRoster(hostBase));
           setProfileError(t('profileListFailed'));
         });
-      }, [profileAdapter, base]);
+      }, [profileAdapter, hostBase]);
       React.useEffect(() => {
         if (!profileAdapter) return undefined;
         let alive = true;
         profileAdapter.list().then((payload) => {
           if (!alive) return;
-          const next = normalizeProfileRoster(base, payload);
+          const next = normalizeProfileRoster(hostBase, payload);
           setRoster(next);
           // Open the card on the NEW-SESSION DEFAULT (not hard-coded on the
           // bundled profile). Only while the user has not picked anything yet
@@ -1831,11 +1873,11 @@ window.__ModuleLoader__.load({
           setSelectedId((current) => resolveInitialSelection(current, next));
         }).catch(() => {
           if (!alive) return;
-          setRoster(initialProfileRoster(base));
+          setRoster(initialProfileRoster(hostBase));
           setProfileError(t('profileListFailed'));
         });
         return () => { alive = false; };
-      }, [profileAdapter, base]);
+      }, [profileAdapter, hostBase]);
 
       // A roster reload can drop the selected custom profile (or leave a stale
       // id from a host default this card does not own). Never edit a fallback
@@ -2046,6 +2088,8 @@ window.__ModuleLoader__.load({
             config: snapshot,
           };
           setRoster((previous) => normalizeProfileRoster(base, {
+            bundled: previous.bundled,
+            presetNames: previous.presetNames,
             defaultProfileId: previous.defaultProfileId,
             profiles: [...previous.profiles.filter((entry) => entry.id !== profile.id), profile],
           }));
@@ -2301,21 +2345,25 @@ window.__ModuleLoader__.load({
       const councilWarnings = councilWarningKeys(current).map((key) => t(key));
       // observer is force-disabled (no attachment forwarding yet) and parked
       // last; the Council group takes its previous position above it.
+      const cardServers = {
+        ...Object.fromEntries((base.mcpNames ?? []).map((name) => [name, true])),
+        ...(editEffective.mcpServers ?? base.mcpServers ?? EMPTY_SERVERS),
+      };
       const upstreamRows = UPSTREAM_ROLE_IDS.filter((roleId) => roleId !== 'observer').map((roleId) => React.createElement(RoleRow, {
         key: roleId, roleId, draft: current, groups: models.groups, modelsStatus: models.status,
-        servers: editEffective.mcpServers ?? base.mcpServers ?? EMPTY_SERVERS, writable,
+        servers: cardServers, writable,
         advOpen: expanded[roleId] === true,
         onAdvancedToggle: () => toggleAdvanced(roleId), onChange: changeRole, t,
       }));
       const observerRow = React.createElement(RoleRow, {
         key: 'observer', roleId: 'observer', draft: current, groups: models.groups, modelsStatus: models.status,
-        servers: editEffective.mcpServers ?? base.mcpServers ?? EMPTY_SERVERS, writable,
+        servers: cardServers, writable,
         advOpen: expanded.observer === true,
         onAdvancedToggle: () => toggleAdvanced('observer'), onChange: changeRole, t,
       });
       const councilRows = COUNCIL_ROLE_IDS.map((roleId) => React.createElement(RoleRow, {
         key: roleId, roleId, draft: current, groups: models.groups, modelsStatus: models.status,
-        servers: editEffective.mcpServers ?? base.mcpServers ?? EMPTY_SERVERS, writable,
+        servers: cardServers, writable,
         advOpen: expanded[roleId] === true,
         onAdvancedToggle: () => toggleAdvanced(roleId), onChange: changeRole, t,
         // The synthesizer has no switch: it follows the seats. The row only
@@ -2577,6 +2625,8 @@ window.__ModuleLoader__.load({
     exports.effortMismatch = effortMismatch;
     exports.effortGatesSave = effortGatesSave;
     exports.initialProfileRoster = initialProfileRoster;
+    exports.stripFilledLists = stripFilledLists;
+    exports.withBundled = withBundled;
     exports.normalizeProfileRoster = normalizeProfileRoster;
     exports.mergeProfileConfig = mergeProfileConfig;
     exports.councilWarningKeys = councilWarningKeys;

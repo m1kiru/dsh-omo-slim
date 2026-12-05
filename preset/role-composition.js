@@ -48,6 +48,20 @@ export function roleFilter(roleId, roleConfig = {}, definition = {}) {
 }
 
 /**
+ * Deny calls into MCP servers outside a role's grant list. Host-global MCP
+ * tools are inherited by every agent and may connect after the child is
+ * created, so the check runs per call rather than over a tool snapshot.
+ * @returns a `tools.guard()` callback.
+ */
+export function mcpGrantGuard(roleId, grants) {
+  return ({ name: toolName }) => {
+    if (!toolName.startsWith('mcp__')) return undefined;
+    if (grants.some((server) => toolName.startsWith('mcp__' + server + '__'))) return undefined;
+    return 'role "' + roleId + '" is not granted the MCP tool ' + toolName;
+  };
+}
+
+/**
  * Install a role composition on one child. Exported for the smoke harness.
  * @param agent - the child agent (a non-subagent is ignored).
  * @param ctx - a context in the preset composition (for configuration/logging).
@@ -83,8 +97,11 @@ export async function composeChild(agent, ctx, scopeOf) {
   }
 
   const filter = roleFilter(roleId, roleConfig, roleConfig.definition);
-  if (filter === undefined) return 'ok';
+  if (filter === undefined && !preset.mcpGrants) return 'ok';
   const tools = agent.ctx.get?.('tools') ?? agent.ctx.tools;
+  // Same boundary rule as restrict below: no catch.
+  if (preset.mcpGrants) tools.guard(mcpGrantGuard(roleId, roleConfig.mcps ?? []));
+  if (filter === undefined) return 'ok';
   const known = tools?.view?.(scopeOf(agent.ctx))?.restrictableNames;
   // No catch: this is the role's permission boundary. A host that cannot
   // enforce it must fail the delegation, not run the child unconstrained.

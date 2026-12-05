@@ -90,6 +90,25 @@ Bundled custom role tools are statically registered with the preset, but their r
 
 The shipped document therefore continues to report four `council.presets` warnings (`reasoning`, `kimi`, `qwen`, `glm`); `media-gen` is now compiled as a custom role rather than reported as an unknown agent.
 
+#### Bundled presets as a base layer
+
+Under every source, the bundled presets (`default`, `opencode-free`) sit beneath
+the winning document and merge role by role: a partial entry such as
+`explorer: {enabled: true}` keeps the shipped route, `skills` and `mcps`. A
+user `provider`/`model` replaces the shipped route including its `variant`; an
+explicit `mcps: []` grants nothing. While a bundled preset is selected, the
+bundled `agents`, `council` and `disabled_*` blocks apply too. Compact `roles`
+entries still replace the preset entry wholesale.
+
+#### MCP grants
+
+MCP servers are normally declared in the DSH profile as `dsh-mcp-client` rows,
+and every agent inherits their tools. Under a bundled preset a `tools.guard`
+denies a subagent's calls to servers missing from its `mcps` list. The denied
+tools are still listed to the model, and the orchestrator is not restricted.
+A server in `mcpServers` is mounted per role only when the host does not already
+offer it.
+
 The document shape is validated by `engine/schema.js`
 (`validateConfig`). It recognises 32 top-level keys:
 

@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateConfigDocument } from '../preset/config.js';
+import { bundledCardDefaults, validateConfigDocument } from '../preset/config.js';
 
 const clientPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'client.js');
 const source = readFileSync(clientPath, 'utf8');
@@ -1125,5 +1125,22 @@ console.log('\n[rc.2 contract + baseline preservation]');
   check(manifest.exports['./client'] === './client/client.js', 'package.json: client export resolves the bundle');
   check(manifest.dsh.client.platform === 'web' && manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager') && manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings'), 'package.json: browser dependency owners are declared');
 }
+console.log('\n[bundled presets under the card]');
+{
+  const bundled = bundledCardDefaults();
+  const filled = { enabled: true, tools: [], deny: [], mcps: [] };
+  const user = { preset: 'default', presets: { default: { explorer: { enabled: true } } } };
+  const value = card.stripFilledLists({ preset: 'default', presets: { default: { explorer: { ...filled } } } }, user);
+  check(value.presets.default.explorer.mcps === undefined, 'a schema-filled empty list is dropped from the snapshot');
+  const base = card.withBundled({ mcpServers: { context7: {} }, presets: {} }, bundled);
+  const draft = card.buildDraft(value, undefined, base);
+  check(draft.roles.explorer.model === 'Qwen-3.8-Max', 'the card shows the shipped route');
+  check(draft.roles.explorer.mcps.join(',') === 'graph-indexer,context7,camoufox,gh_grep', 'the card shows the shipped grants');
+  check(draft.roles['councillor-alpha'].enabled === false, 'an unconfigured seat reads as off');
+  const ops = card.planUserOps(base, { preset: 'default' }, card.buildDraft({ preset: 'default' }, undefined, base));
+  check(!ops.some((op) => op.op === 'set' && op.path[0] === 'presets'), 'an untouched bundled preset writes nothing');
+  check(card.normalizeProfileRoster(base, { profiles: [], bundled }).bundled === bundled, 'the roster keeps the bundled presets');
+}
+
 console.log(failures === 0 ? '\nCLIENT CARD: ALL CHECKS PASSED' : `\nCLIENT CARD: ${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

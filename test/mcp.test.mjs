@@ -8,7 +8,7 @@ import { apply, inject, serverConfig, isContinuableAgent, MCP_WAIT_TIMEOUT_MS, w
 const deferred = () => { let resolve; const promise = new Promise((yes) => { resolve = yes; }); return { promise, resolve }; };
 const flush = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); };
 
-function fixture(t, { delay, fail, hostVersion, roster } = {}) {
+function fixture(t, { delay, fail, hostVersion } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'omds-mcp-'));
   const previous = process.env.OH_MY_DSH_SLIM_CONFIG;
   const path = join(dir, 'config.json');
@@ -39,11 +39,6 @@ function fixture(t, { delay, fail, hostVersion, roster } = {}) {
   const mcp = { async apply() {} };
   const ctx = {
     key: composition,
-    get(name) {
-      if (name !== 'mcpManager') return undefined;
-      if (roster === undefined) return { list: () => [] };
-      return { list: () => roster.map((entry) => ({ name: entry, configured: true, status: { state: 'connected' } })) };
-    },
     loader: { config: { bareModuleBaseUrl }, internal: { async import(id) {
       if (id === '@deepseek-ai/dsh-scope') return { scopeOf: (c) => c.key, scopeChainOf: (k) => [k, k?.parent] };
       assert.equal(id, '@deepseek-ai/dsh-mcp-client'); return mcp;
@@ -97,20 +92,15 @@ test('native services and legacy client config remain unchanged', () => {
   assert.deepEqual(serverConfig('context7', { transport: 'stdio', command: 'local' }), { transport: 'stdio', command: 'local', serverName: 'context7' });
 });
 
-test('runtime filters fail-open role names against the host MCP registry', async (t) => {
-  const available = fixture(t, { roster: ['context7'] });
-  await apply(available.ctx);
-  const child = available.agent();
-  const narrowed = await child.assemble();
-  assert.deepEqual(narrowed.tools.map((tool) => tool.name), ['mcp__context7__lookup']);
-  await available.dispose();
-
-  const unavailable = fixture(t, { roster: [] });
-  await apply(unavailable.ctx);
-  const another = unavailable.agent();
-  const open = await another.assemble();
-  assert.deepEqual(open.tools.map((tool) => tool.name), ['mcp__context7__lookup', 'mcp__gh_grep__lookup']);
-  await unavailable.dispose();
+test('a server the host already offers is inherited, not mounted twice', async (t) => {
+  const f = fixture(t);
+  await apply(f.ctx);
+  const child = f.agent();
+  child.ctx.tools.getAll = () => [{ name: 'mcp__context7__lookup' }];
+  await f.emit('agent/created', { agent: child });
+  await flush();
+  assert.deepEqual(f.mounted.map((record) => record.config.serverName), ['gh_grep']);
+  await f.dispose();
 });
 
 test('continuable eligibility excludes one-shot, unknown and inherited descriptors', () => {

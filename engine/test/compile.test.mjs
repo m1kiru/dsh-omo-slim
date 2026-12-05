@@ -125,7 +125,7 @@ test('protected roles cannot be disabled', () => {
   assert.ok(rows.warnings.some((w) => w.path === 'disabled_agents.orchestrator'));
 });
 
-test('mcps filter resolves against the declared server roster', () => {
+test('mcps filter resolves against the host roster when one is supplied', () => {
   const rows = compilePatch({
     mcpServers: servers,
     agents: {
@@ -133,7 +133,7 @@ test('mcps filter resolves against the declared server roster', () => {
       oracle: { mcps: ['context7'] },
       fixer: { mcps: ['ghost'] },
     },
-  });
+  }, { availableMcps: Object.keys(servers) });
   const map = byId(rows);
   assert.deepEqual(map.explorer.config.mcps, ['context7', 'gh_grep']);
   assert.deepEqual(map.oracle.config.mcps, ['context7']);
@@ -141,12 +141,33 @@ test('mcps filter resolves against the declared server roster', () => {
   assert.ok(rows.warnings.some((w) => /ghost/.test(w.message)));
 });
 
+test('MCP names use the host roster when available, otherwise fail open without weakening restrictions', () => {
+  const requested = ['graph-indexer', 'context7', 'camoufox', 'gh_grep'];
+  const configured = compilePatch({
+    mcpServers: {},
+    disabled_mcps: ['camoufox'],
+    agents: { explorer: { mcps: requested }, 'councillor-alpha': { mcps: requested } },
+    council: { seats: [{ id: 'alpha' }] },
+  }, { availableMcps: ['graph-indexer', 'context7', 'camoufox', 'gh_grep'] });
+  assert.deepEqual(byId(configured).explorer.config.mcps, ['graph-indexer', 'context7', 'gh_grep']);
+  assert.equal(byId(configured)['councillor-alpha'].config.mcps, undefined);
+
+  const unavailable = compilePatch({
+    mcpServers: {},
+    disabled_mcps: ['camoufox'],
+    agents: { explorer: { mcps: requested }, 'councillor-alpha': { mcps: requested } },
+    council: { seats: [{ id: 'alpha' }] },
+  });
+  assert.deepEqual(byId(unavailable).explorer.config.mcps, ['graph-indexer', 'context7', 'gh_grep']);
+  assert.equal(byId(unavailable)['councillor-alpha'].config.mcps, undefined);
+});
+
 test('global disabled_mcps removes a server everywhere', () => {
   const rows = compilePatch({
     mcpServers: servers,
     disabled_mcps: ['exa'],
     agents: { explorer: { mcps: ['*'] } },
-  });
+  }, { availableMcps: Object.keys(servers) });
   assert.deepEqual(byId(rows).explorer.config.mcps, ['context7', 'gh_grep']);
 });
 

@@ -69,6 +69,9 @@ test('the bundled document loads through the OpenCode translation', (t) => {
 
   assert.equal(loaded.source, BUNDLED_CONFIG_PATH);
   assert.equal(loaded.preset, 'default');
+  assert.ok(loaded.presetNames.includes('default'));
+  assert.ok(loaded.presetNames.includes('opencode-free'));
+  assert.ok(loaded.presetNames.includes('my-dsh-normal'));
   assert.equal(loaded.roles.orchestrator.provider, 'opencode-go');
   assert.equal(loaded.roles.orchestrator.model, 'qwen4-max');
   assert.equal(loaded.roles.orchestrator.variant, 'high');
@@ -188,15 +191,16 @@ test('inert top-level keys pass through unchanged', (t) => {
   assert.deepEqual(loaded.config.disabled_tools, ['marketplace_inspect', 'marketplace_manage', 'acp_run']);
 });
 
-test('unknown MCP servers named by a bundled role are dropped with a warning', (t) => {
-  fixture(t, 'unknown-mcps');
+test('role MCP names fail open when the document declares no servers', (t) => {
+  const f = fixture(t, 'mcp-fail-open');
+  writeJson(join(f.dshHome, 'oh-my-dsh-slim.json'), {
+    preset: 'default',
+    roles: { explorer: { mcps: ['graph-indexer', 'context7', 'camoufox', 'gh_grep'] } },
+  });
   const loaded = loadConfig();
 
-  assert.deepEqual(loaded.roles.explorer.mcps, ['context7', 'gh_grep']);
-  const warning = loaded.warnings.find((entry) => entry.path === 'explorer.mcps');
-  assert.ok(warning);
-  assert.match(warning.message, /graph-indexer/);
-  assert.match(warning.message, /camoufox/);
+  assert.deepEqual(loaded.roles.explorer.mcps, ['graph-indexer', 'context7', 'camoufox', 'gh_grep']);
+  assert.equal(loaded.warnings.some((entry) => /MCP server.*dropping/.test(entry.message)), false);
 });
 
 test('a model-list route compiles into provider/model plus variant', (t) => {
@@ -239,7 +243,7 @@ test('a commented JSONC document loads through the translation and warns', (t) =
   assert.equal(loaded.warnings.some((warning) => warning.path === 'agents.media-gen'), false);
   assert.ok(loaded.warnings.some((warning) => warning.path === 'council.presets'));
   assert.ok(loaded.warnings.some((warning) => warning.path === 'presets.default.explorer.bogus'));
-  assert.deepEqual(loaded.roles.explorer.mcps, []);
+  assert.deepEqual(loaded.roles.explorer.mcps, ['graph-indexer']);
 });
 
 test('translateOpenCodeDocument leaves inert keys and agents untouched', () => {

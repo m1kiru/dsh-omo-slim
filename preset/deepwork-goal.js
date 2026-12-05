@@ -47,7 +47,7 @@ export function goalPointerText(view) {
 
 /** Top-level preset agent only: children have their own prompt and no goal. */
 function goalFor(ctx, agent) {
-  const goals = ctx.goals ?? ctx.get?.('goals');
+  const goals = ctx.get?.('goals');
   if (agent === undefined || typeof goals?.get !== 'function') return undefined;
   try {
     return goals.get(agent);

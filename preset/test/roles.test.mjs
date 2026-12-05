@@ -40,6 +40,9 @@ function compile(config) {
     personas: PERSONAS,
     presetId: 'omo-slim',
     presetName: 'OMO Slim',
+    // Tests exercise the document-shaped path; the real host passes its live
+    // registry and `preset/config.js` supplies it from `mcpManager.list()`.
+    availableMcps: Object.keys(resolved.resolvedConfig.mcpServers ?? {}),
   });
 }
 

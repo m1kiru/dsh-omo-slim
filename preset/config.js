@@ -549,7 +549,7 @@ function toEngineConfig(defaults, user, warnings = []) {
   for (const roleId of ROSTER) {
     const entry = foldRole(roleId, defaultRoles[roleId], userRoles[roleId], advancedRoles[roleId]);
     if (roleId === 'orchestrator' && entry.mcps === undefined) entry.mcps = [];
-    validateRole(roleId, entry, mcpServers, warnings);
+    validateRole(roleId, entry);
     if (derivedRoles.has(roleId) && userRoles[roleId]?.enabled === undefined) delete entry.enabled;
     if (Object.keys(entry).length === 0) continue;
     rawAgents[roleId] = entry;
@@ -563,7 +563,7 @@ function toEngineConfig(defaults, user, warnings = []) {
     const advancedSeat = advancedRoles[seatRoleId];
     const entry = foldRole(seatRoleId, councillor ?? RUNTIME_DEFAULTS[seatRoleId], seatEntry, advancedSeat);
     entry.mcps ??= [];
-    validateRole(seatRoleId, entry, mcpServers, warnings);
+    validateRole(seatRoleId, entry);
     if (userRoles[seatRoleId]?.enabled === undefined && seatEntry?.enabled === undefined) delete entry.enabled;
     agents[seatRoleId] = toAgent(entry);
   }
@@ -576,7 +576,7 @@ function toEngineConfig(defaults, user, warnings = []) {
     const presetEntry = userRoles[roleId];
     const advanced = advancedRoles[roleId];
     const entry = foldRole(roleId, root, presetEntry, advanced);
-    validateRole(roleId, entry, mcpServers, warnings);
+    validateRole(roleId, entry);
     rawAgents[roleId] = entry;
     agents[roleId] = toAgent(entry);
   }
@@ -639,7 +639,7 @@ function assertValidConfig(config) {
   return validation;
 }
 
-function validateRole(roleId, role, servers, warnings = []) {
+function validateRole(roleId, role) {
   if (!role || typeof role !== 'object' || Array.isArray(role)) {
     throw new Error('dsh-omo-slim: role "' + roleId + '" must be an object');
   }
@@ -660,18 +660,14 @@ function validateRole(roleId, role, servers, warnings = []) {
   if (role.mcps !== undefined && !Array.isArray(role.mcps)) {
     throw new Error('dsh-omo-slim: ' + roleId + '.mcps must be an array');
   }
+  // `mcpServers` describes connection shapes, not which servers the host
+  // actually manages. Roster filtering belongs to the engine compiler, which
+  // prefers the live host registry (`mcpManager.list()`) and fails open when it
+  // has none; `role-mcp` then narrows the list against mounted host servers.
+  // Dropping names here would discard servers the host does manage but the
+  // document does not declare.
   if (Array.isArray(role.mcps)) {
-    const unknown = role.mcps.filter((name) => typeof name !== 'string' || !servers[name]);
-    if (unknown.length > 0) {
-      // An OpenCode document may name MCP servers this DSH host does not
-      // declare. That is a missing capability, not a broken document: drop the
-      // unknown names and keep the rest.
-      warnings.push({
-        path: roleId + '.mcps',
-        message: 'unknown MCP server(s) ' + unknown.map((name) => JSON.stringify(name)).join(', ') + '; dropping them',
-      });
-      role.mcps = role.mcps.filter((name) => typeof name === 'string' && servers[name]);
-    }
+    role.mcps = role.mcps.filter((name) => typeof name === 'string');
   }
 }
 
@@ -688,7 +684,34 @@ function validateServer(name, server) {
   }
 }
 
-/** Run the engine pipeline and compile rows for one engine document. */
+/**
+ * Names the host's MCP manager currently exposes, or undefined when the
+ * registry is unavailable (no manager, un-injected ctx, or a not-yet-populated
+ * registry). `loadConfig` uses this as the compile-time roster; `role-mcp`
+ * uses it as the runtime allowlist so a role never mounts a server the host
+ * does not have.
+ * @param {object} [ctx]
+ * @returns {string[]|undefined}
+ */
+export function hostMcpNames(ctx) {
+  try {
+    // A normal `ctx` Proxy enforces injected property reads. Cordis contexts
+    // expose `get(name)` as the supported service lookup, so call it directly.
+    const listed = typeof ctx?.get === 'function' ? ctx.get('mcpManager')?.list?.() : undefined;
+    if (Array.isArray(listed)) {
+      const names = [...new Set(listed
+        .filter((entry) => entry?.configured !== false && typeof entry?.name === 'string')
+        .map((entry) => entry.name))];
+      // An empty registry can mean "nothing registered yet" during startup.
+      // Treat it as unknown so the list fails open; `role-mcp` narrows at mount.
+      return names.length > 0 ? names : undefined;
+    }
+  } catch {
+    // Compile without the host roster; role-mcp applies the final runtime filter.
+  }
+  return undefined;
+}
+
 function compileDocument(engineConfig, options = {}, adapterWarnings = []) {
   const resolved = resolveEngineConfig(engineConfig);
   if (!resolved.valid) {
@@ -720,6 +743,7 @@ function compileDocument(engineConfig, options = {}, adapterWarnings = []) {
     presetName: 'OMO Slim',
     rolePluginName: options.rolePluginName,
     modelMaxTokens: options.modelMaxTokens,
+    availableMcps: options.availableMcps,
   });
   return {
     config: resolved.resolvedConfig,
@@ -873,16 +897,38 @@ export function mountRoleRows(options = {}) {
 export function loadConfig(ctx) {
   const defaults = readDefaults();
   const { doc, source, profileId, adapterWarnings: sourceWarnings = [] } = collectDocument(ctx);
-  // Resolve the effective names once from the same translated user document
-  // and DSH defaults `toEngineConfig` accepts, in merge order: the base layer
-  // first, then the winning document's additions.
+  // R9: the bundled document is the base layer for named presets and the
+  // winning user document is the overlay, so the shipped presets (`default`,
+  // `opencode-free`) stay selectable even when a profile snapshot supplies only
+  // one preset. Agents and MCP connections keep the winning channel's behavior;
+  // only the preset table is merged. The source still reports the winning user
+  // channel.
+  const adapterWarnings = [...sourceWarnings];
+  const bundledDocument = translateOpenCodeDocument(readJsonc(BUNDLED_CONFIG_PATH), adapterWarnings);
+  const bundledPresets = bundledDocument.presets ?? {};
+  const docPresets = doc.presets ?? {};
+  // Merge role by role inside each named preset: the bundle supplies every
+  // shipped role, the user document overrides only the keys it names. A shallow
+  // preset-level spread would drop the rest of a bundled preset the moment the
+  // user overrides one role in it.
+  const mergedPresets = {};
+  for (const name of new Set([...Object.keys(bundledPresets), ...Object.keys(docPresets)])) {
+    const base = bundledPresets[name];
+    const overlay = docPresets[name];
+    const baseIsTable = base && typeof base === 'object' && !Array.isArray(base);
+    const overlayIsTable = overlay && typeof overlay === 'object' && !Array.isArray(overlay);
+    mergedPresets[name] = baseIsTable && overlayIsTable
+      ? { ...base, ...overlay }
+      : overlay ?? base;
+  }
+  const effectiveDocument = { ...doc, presets: mergedPresets };
   const presetNames = [...new Set([
     ...Object.keys(defaults.presets ?? {}),
-    ...Object.keys(doc.presets ?? {}),
+    ...Object.keys(effectiveDocument.presets ?? {}),
   ])];
-  const adapterWarnings = [...sourceWarnings];
-  const engineConfig = toEngineConfig(defaults, doc, adapterWarnings);
-  const compiled = compileDocument(engineConfig, {}, adapterWarnings);
+  const engineConfig = toEngineConfig(defaults, effectiveDocument, adapterWarnings);
+  const availableMcps = hostMcpNames(ctx);
+  const compiled = compileDocument(engineConfig, { availableMcps }, adapterWarnings);
   const roles = rolesFromRows(compiled.rows, compiled.config?.presets?.[engineConfig.preset]?.agents);
   // The orchestrator is not a mounted role row; its effective document is the
   // shipped preset entry overlaid by the user's entry, exactly like upstream.
@@ -890,7 +936,7 @@ export function loadConfig(ctx) {
   // (`skills: ["*"]`, the runtime temperature floor) into the public shape.
   const orchestrator = {
     ...clone(presetRoles(defaults, engineConfig.preset, { fallbackToDefault: true }).orchestrator ?? {}),
-    ...clone(presetRoles(doc, engineConfig.preset).orchestrator ?? {}),
+    ...clone(presetRoles(effectiveDocument, engineConfig.preset).orchestrator ?? {}),
   };
   const document = {
     source,

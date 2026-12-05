@@ -72,6 +72,7 @@ export const DEFAULT_ROLE_PLUGIN = 'dsh-omo-slim/roles';
  *   presetName?: string,
  *   rolePluginName?: string,
  *   modelMaxTokens?: Record<string, number>,
+ *   availableMcps?: string[],
  *   effectiveAgents?: Record<string, Record<string, unknown>>,
  * }} [opts]
  * @returns {PatchRow[] & {definition: {id: string, name: string, plugins: PatchRow[]}, warnings: CompileWarning[], personas: Record<string, string|null>}}
@@ -309,7 +310,7 @@ function buildRoleRow(input) {
   }
 
   // MCP grants: council roles cannot mount MCP tools.
-  const mcps = mcpsFor(agentConfig, defaults, servers, disabledMcps, roleId, warnings, readOnly || synthesisOnly);
+  const mcps = mcpsFor(agentConfig, defaults, servers, disabledMcps, roleId, warnings, readOnly || synthesisOnly, opts.availableMcps);
   if (mcps.length > 0) roleConfig.mcps = mcps;
 
   // Skills.
@@ -531,7 +532,7 @@ function denyFor(agentConfig, disabledTools, readOnly) {
  * @param {boolean} mcpForbidden
  * @returns {string[]}
  */
-function mcpsFor(agentConfig, defaults, servers, disabledMcps, roleId, warnings, mcpForbidden) {
+function mcpsFor(agentConfig, defaults, servers, disabledMcps, roleId, warnings, mcpForbidden, availableMcps) {
   const filter = Array.isArray(agentConfig.mcps)
     ? agentConfig.mcps
     : Array.isArray(defaults?.mcps)
@@ -549,14 +550,26 @@ function mcpsFor(agentConfig, defaults, servers, disabledMcps, roleId, warnings,
     return [];
   }
 
-  const roster = Object.keys(servers);
+  // The host registry (`mcpManager.list()`) is the authoritative roster; the
+  // document's `mcpServers` only declares connection shapes and must not decide
+  // which host servers exist. With no host roster the list fails open and keeps
+  // the requested names: `role-mcp` narrows them against the live host before
+  // mounting, which is the only phase that can know. Disabled names and council
+  // boundaries apply in every case.
+  const roster = Array.isArray(availableMcps) ? availableMcps : null;
+  if (roster === null) {
+    const requested = filter.filter((entry) => typeof entry === 'string' && !entry.startsWith('!') && entry !== '*');
+    const selected = applyListFilter(requested, filter).filter((name) => !disabledMcps.includes(name));
+    return [...new Set(selected)];
+  }
+
   const selected = applyListFilter(roster, [...filter, ...negate(disabledMcps)]);
 
   const unknown = filter.filter((entry) => typeof entry === 'string' && !entry.startsWith('!') && entry !== '*' && !roster.includes(entry));
   for (const name of unknown) {
     warnings.push({
       path: `agents.${roleId}.mcps`,
-      message: `MCP server "${name}" is not declared in mcpServers; dropping it`,
+      message: `MCP server "${name}" is not in the available roster; dropping it`,
     });
   }
 

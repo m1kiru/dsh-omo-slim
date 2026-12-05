@@ -2,7 +2,7 @@
 // The host owns connections and registrations; the first step waits at most
 // 20 seconds and remains failure-open, as in the 0.1.x preset.
 import { hostImport } from './bridge.js';
-import { loadConfig, bindProfileContext } from './config.js';
+import { loadConfig, bindProfileContext, hostMcpNames } from './config.js';
 import { detectHostDshVersion, compareSemver } from '../lib/host-version.js';
 import { roleDefinition, roleIdForAgent } from './roles.js';
 
@@ -110,7 +110,14 @@ export async function apply(ctx, config = {}) {
     // a council role would bypass that boundary. Config validation rejects a
     // non-empty mcps list too; this is the defense-in-depth half.
     if (!roleSupportsMcp(roleId, ctx)) return void 0;
-    const names = [...new Set(role.mcps ?? [])].filter((id) => loaded.servers[id] !== undefined);
+    const hostNames = hostMcpNames(ctx);
+    // Narrow twice: a role mounts only a server the document gives a connection
+    // shape for, and, when the host registry is readable, only one the host
+    // actually manages. The second gate is the runtime half of the compiler's
+    // fail-open list: a name kept at compile time must not reach a client for a
+    // server that does not exist.
+    const names = [...new Set(role.mcps ?? [])].filter((id) =>
+      loaded.servers[id] !== undefined && (hostNames === undefined || hostNames.includes(id)));
     if (!names.length) return void 0;
     const entry = { fibers: [], stopped: false, waited: false, ready: undefined };
     entries.set(agent, entry);

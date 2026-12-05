@@ -115,10 +115,33 @@ test('deepwork goal prompt is pure and scoped to current non-complete goals', ()
   assert.equal(goalPointerText(undefined), '');
 });
 
+test('deepwork-goal stays empty when the host has no goals service or get accessor', () => {
+  let section;
+  const base = { systemPrompt: { section: (value) => { section = value; } } };
+  // A live Cordis context throws on an un-injected property read, so the
+  // plugin must never touch ctx.goals directly.
+  const ctx = new Proxy(base, {
+    get(target, key) {
+      if (key in target) return Reflect.get(target, key);
+      // A live Cordis context throws on an un-injected service read; `get` is a
+      // mixin method, so only service names like `goals` raise this.
+      if (key === 'get') return undefined;
+      throw new Error('cannot get property "' + String(key) + '" without inject');
+    },
+  });
+  assert.doesNotThrow(() => applyDeepworkGoal(ctx));
+  assert.equal(section.text({ agent: { session: { header: {} } } }), '');
+
+  let noGetSection;
+  applyDeepworkGoal({ systemPrompt: { section: (value) => { noGetSection = value; } } });
+  assert.equal(noGetSection.text({ agent: { session: { header: {} } } }), '');
+});
+
 test('deepwork-goal registers a dynamic section backed by the confirmed goal service', () => {
   let section;
   const agent = { session: { header: {} } };
-  applyDeepworkGoal({ goals: { get: (candidate) => candidate === agent ? { objective: 'Current goal', phase: 'active' } : undefined }, systemPrompt: { section: (value) => { section = value; } } });
+  const goals = { get: (candidate) => candidate === agent ? { objective: 'Current goal', phase: 'active' } : undefined };
+  applyDeepworkGoal({ get: (name) => name === 'goals' ? goals : undefined, systemPrompt: { section: (value) => { section = value; } } });
   assert.equal(section.name, 'deepwork-goal');
   assert.match(section.text({ agent }), /Current goal/);
   assert.equal(section.text({ agent: { session: { header: { origin: 'subagent', delegationDepth: 1 } } } }), '');

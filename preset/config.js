@@ -72,6 +72,7 @@ const RUNTIME_DEFAULTS = {
   'councillor-alpha': { temperature: 0.1 },
   'councillor-beta': { temperature: 0.1 },
   'councillor-gamma': { temperature: 0.1 },
+  'councillor-delta': { temperature: 0.1 },
   council: { temperature: 0.1 },
 };
 
@@ -412,13 +413,76 @@ export function bundledCardDefaults() {
   return { presets, mcpNames: [...mcpNames] };
 }
 
+/** One upstream model value (string, {id, variant} or a list) as route entries. */
+function modelEntries(value) {
+  return (Array.isArray(value) ? value : [value]).map((item) => {
+    const id = typeof item === 'string' ? item : item?.id;
+    const slash = typeof id === 'string' ? id.indexOf('/') : -1;
+    if (slash <= 0) return undefined;
+    return {
+      provider: id.slice(0, slash),
+      model: id.slice(slash + 1),
+      ...(typeof item?.variant === 'string' ? { variant: item.variant } : {}),
+    };
+  }).filter(Boolean);
+}
+
+/**
+ * Upstream describes the council as named seats (`council.presets`) plus a
+ * synthesizer under `agents.council`. DSH mounts fixed seat tools, so each
+ * named seat takes one of them (by name when it is a seat id, else in order)
+ * and the synthesizer takes the root agent route. Layered beneath `entries`.
+ */
+function councilRoleEntries(council, rootCouncil, entries, warnings) {
+  const named = council?.presets?.[council?.default_preset ?? 'default'];
+  const out = { ...entries };
+  const seats = isRecord(named) ? Object.entries(named) : [];
+  const taken = new Set(seats.map(([name]) => 'councillor-' + name).filter((id) => COUNCILLOR_ROLE_IDS.includes(id)));
+  const free = COUNCILLOR_ROLE_IDS.filter((id) => !taken.has(id));
+  for (const [name, seat] of seats) {
+    const roleId = COUNCILLOR_ROLE_IDS.includes('councillor-' + name) ? 'councillor-' + name : free.shift();
+    if (roleId === undefined) {
+      warnings.push({ path: 'council.presets', message: 'council preset seat "' + name + '" exceeds the DSH seat roster; skipping it' });
+      continue;
+    }
+    const route = translateUpstreamRole({ enabled: true, ...(isRecord(seat) && seat.model !== undefined ? { model: seat.model } : {}) }, warnings, 'council.presets.' + name);
+    out[roleId] = layerRole(route, entries[roleId]);
+  }
+  if (rootCouncil?.model !== undefined) {
+    const route = translateUpstreamRole({ model: rootCouncil.model }, warnings, 'agents.council');
+    out.council = layerRole(route, entries.council);
+  }
+  return out;
+}
+
+/**
+ * Model chains per role for fallback. A chain applies only while its head is
+ * the role's effective route: a user who picked another model gets no chain.
+ */
+function roleChains(documents, presetName, roles, orchestrator, council) {
+  const chains = {};
+  const named = council?.presets?.[council?.default_preset ?? 'default'];
+  const councilValues = Object.values(isRecord(named) ? named : {}).map((seat) => seat?.model);
+  for (const [roleId, role] of Object.entries({ ...roles, orchestrator })) {
+    const candidates = documents.flatMap((document) => [
+      document?.presets?.[presetName]?.[roleId]?.model,
+      document?.agents?.[roleId]?.model,
+    ]);
+    if (COUNCILLOR_ROLE_IDS.includes(roleId)) candidates.push(...councilValues);
+    const match = candidates.filter(Array.isArray).map(modelEntries).find((chain) => chain.length > 0
+      && chain[0].provider === role?.provider && chain[0].model === role?.model);
+    if (match) chains[roleId] = match;
+  }
+  return chains;
+}
+
 /**
  * Layer the winning document over the bundled one. Named presets merge role by
  * role. The remaining bundled blocks (custom agents, council, disabled lists)
  * apply only while a bundled preset is selected, so other presets keep their
  * own behavior.
  */
-function layerOverBundle(bundled, doc, presetName) {
+function layerOverBundle(bundled, doc, presetName, warnings = []) {
   const bundledPresets = bundled.presets ?? {};
   const docPresets = doc.presets ?? {};
   const presets = {};
@@ -437,10 +501,14 @@ function layerOverBundle(bundled, doc, presetName) {
   const { presets: _presets, preset: _preset, roles: _roles, $schema: _schema, ...shipped } = bundled;
   const authored = Object.fromEntries(Object.entries(doc).filter(([, value]) => value !== undefined));
   const agents = { ...(shipped.agents ?? {}), ...(authored.agents ?? {}) };
-  return {
-    effectiveDocument: { ...shipped, ...authored, presets, ...(Object.keys(agents).length > 0 ? { agents } : {}) },
-    bundledActive,
-  };
+  const effectiveDocument = { ...shipped, ...authored, presets, ...(Object.keys(agents).length > 0 ? { agents } : {}) };
+  const council = effectiveDocument.council;
+  presets[presetName] = councilRoleEntries(council, agents.council, presets[presetName] ?? {}, warnings);
+  if (isRecord(council)) {
+    const { presets: _seats, default_preset: _default, ...rest } = council;
+    effectiveDocument.council = rest;
+  }
+  return { effectiveDocument, bundledActive, council };
 }
 
 function selectPresetName(defaults, user) {
@@ -584,7 +652,7 @@ function toEngineConfig(defaults, user, warnings = []) {
   const userCouncilPresets = rawUserCouncilPresets && typeof rawUserCouncilPresets === 'object' && !Array.isArray(rawUserCouncilPresets)
     ? rawUserCouncilPresets
     : {};
-  const knownSeatNames = new Set(['alpha', 'beta', 'gamma']);
+  const knownSeatNames = new Set(COUNCILLOR_ROLE_IDS.map((roleId) => roleId.replace(/^councillor-/, '')));
   const knownCouncilPresetIds = [];
   const unknownCouncilPresetIds = new Set();
   for (const preset of Object.values(userCouncilPresets)) {
@@ -652,7 +720,15 @@ function toEngineConfig(defaults, user, warnings = []) {
   const userCouncil = user.council ?? defaults.council ?? {};
   const seatInputs = COUNCILLOR_ROLE_IDS
     .filter((roleId) => userRoles[roleId]?.enabled === true)
-    .map((roleId) => ({ id: roleId.replace(/^councillor-/, '') }));
+    .map((roleId) => {
+      // The engine takes a seat's route from its `council.seats` entry.
+      const { provider, model, variant } = userRoles[roleId];
+      return {
+        id: roleId.replace(/^councillor-/, ''),
+        ...(typeof provider === 'string' && typeof model === 'string' ? { provider, model } : {}),
+        ...(typeof variant === 'string' ? { variant } : {}),
+      };
+    });
   if (Array.isArray(userCouncil.seats)) {
     council.seats = clone(userCouncil.seats);
   } else if (seatInputs.length > 0) {
@@ -757,7 +833,12 @@ function compileDocument(engineConfig, options = {}, adapterWarnings = []) {
     .filter((roleId) => resolved.effectiveAgents[roleId]?.enabled === true)
     .map((roleId) => roleId.replace(/^councillor-/, ''));
   const compileConfig = activeSeatIds.length >= MIN_COUNCIL_SEATS
-    ? { ...resolved.resolvedConfig, council: { seats: activeSeatIds.map((id) => ({ id })) } }
+    ? {
+      ...resolved.resolvedConfig,
+      council: {
+        seats: activeSeatIds.map((id) => resolved.resolvedConfig.council?.seats?.find((seat) => seat?.id === id) ?? { id }),
+      },
+    }
     : resolved.resolvedConfig;
   const promptWarnings = [];
   const { personas } = promptPersonas(
@@ -935,9 +1016,11 @@ export function loadConfig(ctx) {
   // and the winning user document is the overlay, so those presets stay
   // selectable and a partial entry never discards the shipped route and grants.
   const adapterWarnings = [...sourceWarnings];
-  const bundledDocument = translateOpenCodeDocument(readJsonc(BUNDLED_CONFIG_PATH), adapterWarnings);
-  const { effectiveDocument, bundledActive } = layerOverBundle(
-    bundledDocument, doc, typeof doc.preset === 'string' && doc.preset !== '' ? doc.preset : defaults.preset);
+  const rawBundled = readJsonc(BUNDLED_CONFIG_PATH);
+  const bundledDocument = translateOpenCodeDocument(rawBundled, adapterWarnings);
+  const { effectiveDocument, bundledActive, council } = layerOverBundle(
+    bundledDocument, doc, typeof doc.preset === 'string' && doc.preset !== '' ? doc.preset : defaults.preset,
+    adapterWarnings);
   const presetNames = [...new Set([
     ...Object.keys(defaults.presets ?? {}),
     ...Object.keys(effectiveDocument.presets ?? {}),
@@ -953,13 +1036,26 @@ export function loadConfig(ctx) {
     ...clone(presetRoles(defaults, engineConfig.preset, { fallbackToDefault: true }).orchestrator ?? {}),
     ...clone(presetRoles(effectiveDocument, engineConfig.preset).orchestrator ?? {}),
   };
+  // A shipped variant is this preset's effort; the baseline's effort must not shadow it.
+  const ownOrchestrator = presetRoles(effectiveDocument, engineConfig.preset).orchestrator ?? {};
+  if (typeof ownOrchestrator.variant === 'string' && ownOrchestrator.effort === undefined
+    && ownOrchestrator.reasoningEffort === undefined) delete orchestrator.effort;
+  const orchestratorRoute = modelEntries(orchestrator.model)[0];
+  const routedOrchestrator = typeof orchestrator.provider === 'string'
+    ? orchestrator
+    : { ...orchestrator, ...orchestratorRoute };
+  const chains = roleChains([doc, ...(bundledActive ? [rawBundled] : [])], engineConfig.preset,
+    roles, routedOrchestrator, bundledActive ? council : undefined);
+  const permissions = Object.fromEntries(Object.entries(effectiveDocument.agents ?? {})
+    .filter(([, agent]) => isRecord(agent?.permission))
+    .map(([roleId, agent]) => [roleId, { ...agent.permission }]));
   const document = {
     source,
     preset: engineConfig.preset,
     profileId,
     servers: clone(compiled.config.mcpServers ?? {}),
     roles,
-    orchestrator,
+    orchestrator: routedOrchestrator,
   };
   // Detailed compiler diagnostics and row data remain available to the preset
   // internals without changing the historical public config shape.
@@ -967,6 +1063,11 @@ export function loadConfig(ctx) {
     presetNames: { value: presetNames, enumerable: false },
     // Per-role MCP grants are enforced for the omo-slim presets only.
     mcpGrants: { value: bundledActive, enumerable: false },
+    chains: { value: chains, enumerable: false },
+    permissions: { value: permissions, enumerable: false },
+    fallback: { value: effectiveDocument.fallback, enumerable: false },
+    stripOrchestratorModel: { value: effectiveDocument.stripOrchestratorModel === true, enumerable: false },
+    disabledMcps: { value: [...(effectiveDocument.disabled_mcps ?? [])], enumerable: false },
     config: { value: compiled.config, enumerable: false },
     effectiveAgents: { value: compiled.effectiveAgents, enumerable: false },
     warnings: { value: compiled.warnings, enumerable: false },

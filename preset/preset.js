@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { hostBaseUrl } from './bridge.js';
 import { assertNativePresetRegistry } from '../lib/host-version.js';
 import { PERSONAS } from './personas.js';
-import { mountRoleRows, applyHookGating, hookGatingFor } from './config.js';
+import { mountRoleRows, applyHookGating, hookGatingFor, loadConfig, promptPersonas, promptCandidateDirs } from './config.js';
 //
 // This module IS the preset. DSH 0.2.0 replaced directory agent presets
 // ($DSH_HOME/.agent-presets/<name>) with declarative rows, and a plugin bundle
@@ -199,6 +199,8 @@ export const plugins = [
     ],
   },
   { id: 'role-mcp', name: here('role-mcp.js') },
+  // Preset model routes, `variant` and fallback chains.
+  { id: 'model-router', name: here('model-router.js') },
   // Dynamic Council Mode section: top-level only, only when >= 2 seat tools and
   // the synthesizer tool are actually mounted. No static council advertisement
   // lives in PERSONA, so a disabled council advertises nothing.
@@ -338,6 +340,29 @@ const HOST_DECIDED_ROWS = new Map([
 /** Resolution failures that mean "this host no longer ships that entry". */
 const MISSING_ENTRY_CODES = new Set(['ERR_PACKAGE_PATH_NOT_EXPORTED', 'MODULE_NOT_FOUND']);
 
+/** The orchestrator prompt with the omo-slim prompt files applied. */
+function orchestratorPersona(ctx, document) {
+  try {
+    const presetName = document?.preset ?? loadConfig(ctx).preset;
+    const { personas } = promptPersonas({ orchestrator: {} }, presetName, promptCandidateDirs(),
+      (warning) => ctx.logger?.warn?.('dsh-omo-slim: %s', warning.message));
+    // The host interpolates this section strictly; only the shipped body may use {{model}}.
+    const added = personas.orchestrator.replace(PERSONA, '');
+    if (added.includes('{{') && personas.orchestrator !== PERSONA) {
+      ctx.logger?.warn?.('dsh-omo-slim: the orchestrator prompt file contains {{...}}; using the built-in persona');
+      return PERSONA;
+    }
+    return personas.orchestrator;
+  } catch (error) {
+    ctx.logger?.warn?.('dsh-omo-slim: orchestrator prompt files skipped: %s', String(error?.message ?? error));
+    return PERSONA;
+  }
+}
+
+function withPersona(rows, prefix) {
+  return rows.map((row) => (row.id === 'persona' ? { ...row, config: { ...row.config, prefix } } : row));
+}
+
 /** Replace the plan-mode section with the host's own text, when it is readable. */
 function withHostPlanSection(rows, section) {
   return rows.map((row) => {
@@ -362,7 +387,7 @@ function withHostPlanSection(rows, section) {
 export function resolvedDefinition(ctx, document) {
   const gated = applyHookGating(plugins, hookGatingFor(ctx, document));
   const base = ctx.loader?.config?.bareModuleBaseUrl ?? hostBaseUrl() ?? ctx.loader?.ctx?.baseUrl;
-  if (!base) return { ...definition, plugins: gated };
+  if (!base) return { ...definition, plugins: withPersona(gated, orchestratorPersona(ctx, document)) };
   const requireHost = createRequire(base);
   const host = hostBasePatch(base);
   const section = host?.section;
@@ -402,7 +427,7 @@ export function resolvedDefinition(ctx, document) {
     }
     return out;
   };
-  return { ...definition, plugins: withHostPlanSection(resolveRows(gated), section) };
+  return { ...definition, plugins: withPersona(withHostPlanSection(resolveRows(gated), section), orchestratorPersona(ctx, document)) };
 }
 
 /**

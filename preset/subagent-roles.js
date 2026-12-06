@@ -195,6 +195,21 @@ function declaredEfforts(info) {
  * class of staleness the pinned-route reroute above already fixes.
  * @returns the next config, or undefined when the request needs no change.
  */
+/**
+ * Hosts with a model-selection API fix the route and effort before this
+ * waterfall and reject a change; model-router.js owns them there. Only the
+ * remaining controls survive.
+ */
+export function keepSelection(proposed, resolved) {
+  const out = { ...proposed };
+  const rerouted = out.provider !== resolved?.provider || out.model !== resolved?.model;
+  for (const key of ['provider', 'model', 'reasoningEffort', ...(rerouted ? ['maxTokens'] : [])]) {
+    if (resolved?.[key] === undefined) delete out[key];
+    else out[key] = resolved[key];
+  }
+  return out;
+}
+
 async function requestConfig(ctx, payload, resolved) {
   const child = isSubagent(payload?.agent);
   if (!child) {
@@ -365,6 +380,7 @@ export function apply(ctx, config = {}) {
     }
     const resolved = await next();
     const nextConfig = await requestConfig(ctx, payload, resolved);
-    return nextConfig === undefined ? resolved : nextConfig;
+    if (nextConfig === undefined) return resolved;
+    return typeof payload?.agent?.model?.select === 'function' ? keepSelection(nextConfig, resolved) : nextConfig;
   }, { global: true }), 'omds-subagent-roles: agent/request');
 }

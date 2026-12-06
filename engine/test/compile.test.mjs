@@ -35,7 +35,7 @@ test('compilePatch emits one row per base role plus council rows', () => {
 test('an inactive council emits seats but no synthesizer', () => {
   const rows = compilePatch(baseConfig());
   assert.equal(rows.some((row) => row.id === 'council'), false);
-  assert.equal(rows.filter((row) => row.id.startsWith('councillor-')).length, 3);
+  assert.equal(rows.filter((row) => row.id.startsWith('councillor-')).length, 4);
 });
 
 test('compilePatch exposes registry metadata on the array', () => {

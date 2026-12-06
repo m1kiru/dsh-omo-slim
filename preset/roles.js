@@ -92,6 +92,14 @@ export const ROLE_TABLE = Object.freeze({
     fixedAllow: Object.freeze(['read', 'glob', 'grep']),
     description: 'Read-only council seat gamma. Independently analyses the same question for a multi-model council; cannot write files, run shell commands, browse the network, or delegate.',
   }),
+  'councillor-delta': Object.freeze({
+    roleId: 'councillor-delta',
+    toolName: 'subagent_councillor_delta',
+    title: 'councillor-delta',
+    seatName: 'delta',
+    fixedAllow: Object.freeze(['read', 'glob', 'grep']),
+    description: 'Read-only council seat delta. Independently analyses the same question for a multi-model council; cannot write files, run shell commands, browse the network, or delegate.',
+  }),
   council: Object.freeze({
     roleId: 'council',
     toolName: 'subagent_council',

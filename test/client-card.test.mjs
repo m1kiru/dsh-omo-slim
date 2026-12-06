@@ -197,6 +197,7 @@ const BASE = {
       'councillor-alpha': seatDefaults(),
       'councillor-beta': seatDefaults(),
       'councillor-gamma': seatDefaults(),
+      'councillor-delta': seatDefaults(),
       council: { enabled: false, mcps: [] },
     },
   },
@@ -292,7 +293,7 @@ console.log('\n[buildDraft]');
 
 console.log('\n[council card]');
 {
-  check(source.includes('const COUNCILLOR_ROLE_IDS = [\'councillor-alpha\', \'councillor-beta\', \'councillor-gamma\'];'), 'seat roster declared once');
+  check(source.includes('const COUNCILLOR_ROLE_IDS = [\'councillor-alpha\', \'councillor-beta\', \'councillor-gamma\', \'councillor-delta\'];'), 'seat roster declared once');
   check(source.includes("const ROLE_IDS = [...UPSTREAM_ROLE_IDS, ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];"), 'role roster composes the council family');
   check(source.includes('councilGroup') && source.includes('councilNeedsSeats') && source.includes('councilSameModel'),
     'council group and warnings are part of the card bundle');

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Settings that now take effect (R10)
+
+- Orchestrator prompt files (`orchestrator_append.md`) are applied to the main agent.
+- Preset model route and `variant` (as reasoning effort) apply to the orchestrator and roles through `agent.model.select()`.
+- Model chains and the root `fallback` block (`maxRetries`, `retryDelayMs`): on request failure the retried request moves down the chain (`preset/model-router.js`).
+- Council: seat models from `council.presets` and the synthesizer model from `agents.council`. A fourth seat `councillor-delta` (`subagent_councillor_delta`) was added so the four upstream seats fit.
+- `skills` per role are enforced on the `skill` tool; `mcps` now also covers the orchestrator (default `["*", "!context7"]`) and denied MCP tools are hidden from the model, not only blocked; `disabled_mcps` is honoured.
+- `agents.<id>.permission` (for example media-gen) is enforced as a tool guard.
+- Subagents no longer see MCP servers they were not granted (breaking-change check against upstream 3.0.9: none affects the translated keys; removed upstream keys such as `fallback.timeoutMs` are ignored).
+
+
 ### Fixed
 - A partial role entry in the user document no longer discards the shipped
   route, `mcps` and `skills` of the `default` / `opencode-free` presets. Custom

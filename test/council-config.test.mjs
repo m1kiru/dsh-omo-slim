@@ -41,7 +41,7 @@ function fixture(t, document = {}) {
 test('council roster and defaults: seats and synthesizer ship disabled', t => {
   fixture(t, {});
   const config = loadConfig();
-  assert.deepEqual(COUNCILLOR_ROLE_IDS, ['councillor-alpha', 'councillor-beta', 'councillor-gamma']);
+  assert.deepEqual(COUNCILLOR_ROLE_IDS, ['councillor-alpha', 'councillor-beta', 'councillor-gamma', 'councillor-delta']);
   assert.equal(MIN_COUNCIL_SEATS, 2);
   assert.deepEqual(councilSeats(config.roles), []);
   assert.equal(councilActive(config.roles), false);

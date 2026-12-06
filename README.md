@@ -2,7 +2,7 @@
 
 A specialist subagent delegation preset for DeepSeek Harness (DSH), ported from
 [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim). One
-orchestrator delegates to six specialist roles plus a three-seat council;
+orchestrator delegates to six specialist roles plus a four-seat council;
 delegation is background-first, and the whole role surface is driven by JSON
 configuration instead of a directory preset.
 
@@ -16,7 +16,7 @@ implementation specs. Package version: 0.1.0.
 
 - **One tool per role.** `subagent_explorer`, `subagent_oracle`,
   `subagent_designer`, `subagent_fixer`, `subagent_observer`,
-  `subagent_councillor_alpha|beta|gamma` and the synthesis-only
+  `subagent_councillor_alpha|beta|gamma|delta` and the synthesis-only
   `subagent_council`. The orchestrator itself has no delegation tool.
 - **A bounded tool surface per role.** Read-only roles (`explorer`, `oracle`,
   every councillor) cannot edit, write, run shell or delegate; the engine

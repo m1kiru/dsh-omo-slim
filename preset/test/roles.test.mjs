@@ -67,7 +67,7 @@ test('roster order, tools and default-disabled/protected sets', () => {
     fixer: 'subagent_fixer', observer: 'subagent_observer',
     'councillor-alpha': 'subagent_councillor_alpha',
     'councillor-beta': 'subagent_councillor_beta',
-    'councillor-gamma': 'subagent_councillor_gamma', council: 'subagent_council',
+    'councillor-gamma': 'subagent_councillor_gamma', 'councillor-delta': 'subagent_councillor_delta', council: 'subagent_council',
   });
   assert.equal(ROLE_TOOLS.orchestrator, undefined);
   assert.deepEqual([...COUNCILLOR_ROLE_IDS], [...COUNCIL_SEATS]);

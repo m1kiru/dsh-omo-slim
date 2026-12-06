@@ -47,7 +47,7 @@ window.__ModuleLoader__.load({
     // Delegation roster. The orchestrator is the session's own model (shown
     // read-only above the rows); every listed id below mounts one role tool.
     const UPSTREAM_ROLE_IDS = ['explorer', 'oracle', 'designer', 'fixer', 'observer'];
-    const COUNCILLOR_ROLE_IDS = ['councillor-alpha', 'councillor-beta', 'councillor-gamma'];
+    const COUNCILLOR_ROLE_IDS = ['councillor-alpha', 'councillor-beta', 'councillor-gamma', 'councillor-delta'];
     // Council's synthesizer has no user-facing enable switch: it is active
     // exactly when at least two councillors are. Never persist its enabled bit.
     const COUNCIL_ROLE_ID = 'council';
@@ -59,6 +59,7 @@ window.__ModuleLoader__.load({
       'councillor-alpha': 'roleCouncillorAlpha',
       'councillor-beta': 'roleCouncillorBeta',
       'councillor-gamma': 'roleCouncillorGamma',
+      'councillor-delta': 'roleCouncillorDelta',
       council: 'roleCouncil',
     };
     const EFFORTS = ['none', 'off', 'low', 'medium', 'high', 'max'];
@@ -441,6 +442,7 @@ window.__ModuleLoader__.load({
       roleCouncillorAlpha: 'Место в совете: альфа (проверка, только чтение)',
       roleCouncillorBeta: 'Место в совете: бета (проверка, только чтение)',
       roleCouncillorGamma: 'Место в совете: гамма (проверка, только чтение)',
+      roleCouncillorDelta: 'Место в совете: дельта (проверка, только чтение)',
       roleCouncil: 'Синтезатор совета (без инструментов, объединяет ответы участников)',
       councilGroup: 'Совет',
       councilOn: 'Активен: {seats}',
@@ -587,6 +589,7 @@ window.__ModuleLoader__.load({
       roleCouncillorAlpha: 'Council seat alpha (read-only review)',
       roleCouncillorBeta: 'Council seat beta (read-only review)',
       roleCouncillorGamma: 'Council seat gamma (read-only review)',
+      roleCouncillorDelta: 'Council seat delta (read-only review)',
       roleCouncil: 'Council synthesizer (no tools, merges the seats)',
       councilGroup: 'Council',
       councilOn: 'Active: {seats}',

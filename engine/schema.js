@@ -637,11 +637,11 @@ function validateCouncilSeats(value, p, fail, warn) {
     }
     const name = typeof seat.id === 'string' ? seat.id : typeof seat.name === 'string' ? seat.name : undefined;
     if (name === undefined) {
-      fail(seatPath, 'seat requires an "id" (alpha, beta or gamma)');
+      fail(seatPath, 'seat requires an "id" (alpha, beta, gamma or delta)');
       return;
     }
-    if (!['alpha', 'beta', 'gamma'].includes(name)) {
-      fail(path(seatPath, 'id'), `unknown seat "${name}"; expected alpha, beta or gamma`);
+    if (!['alpha', 'beta', 'gamma', 'delta'].includes(name)) {
+      fail(path(seatPath, 'id'), `unknown seat "${name}"; expected alpha, beta, gamma or delta`);
     }
     if (seen.has(name)) fail(path(seatPath, 'id'), `duplicate seat "${name}"`);
     seen.add(name);

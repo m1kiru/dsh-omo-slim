@@ -173,14 +173,15 @@ test('agents.media-gen compiles into a custom role', (t) => {
   assert.equal(loaded.warnings.some((entry) => entry.path === 'agents.media-gen'), false);
 });
 
-test('model-named council seats are skipped, not fatal', (t) => {
+test('model-named council seats take the fixed seats in order', (t) => {
   fixture(t, 'council-seats');
-  const warnings = loadConfig().warnings.filter((entry) => entry.path === 'council.presets');
-  assert.deepEqual(
-    warnings.map((entry) => entry.message.match(/"([^"]+)"/)[1]).sort(),
-    ['glm', 'kimi', 'qwen', 'reasoning'],
-  );
-  assert.equal(warnings.length, 4, 'the four upstream seats are reported once each');
+  const loaded = loadConfig();
+  assert.deepEqual(loaded.warnings.filter((entry) => entry.path === 'council.presets'), []);
+  for (const seat of ['alpha', 'beta', 'gamma', 'delta']) {
+    assert.equal(loaded.roles['councillor-' + seat].enabled, true, seat);
+    assert.ok(loaded.roles['councillor-' + seat].model, seat + ' has the seat model');
+  }
+  assert.equal(loaded.roles.council.enabled, true);
 });
 
 test('inert top-level keys pass through unchanged', (t) => {
@@ -241,7 +242,6 @@ test('a commented JSONC document loads through the translation and warns', (t) =
   assert.equal(loaded.roles['media-gen'].provider, 'claudehub', 'a config-defined agent compiles from the document');
   assert.equal(loaded.roles['media-gen'].model, 'Qwen-3.8-Max');
   assert.equal(loaded.warnings.some((warning) => warning.path === 'agents.media-gen'), false);
-  assert.ok(loaded.warnings.some((warning) => warning.path === 'council.presets'));
   assert.ok(loaded.warnings.some((warning) => warning.path === 'presets.default.explorer.bogus'));
   assert.deepEqual(loaded.roles.explorer.mcps, ['graph-indexer']);
 });

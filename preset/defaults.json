@@ -109,6 +109,15 @@
         ],
         "mcps": []
       },
+      "councillor-delta": {
+        "enabled": false,
+        "tools": [
+          "read",
+          "glob",
+          "grep"
+        ],
+        "mcps": []
+      },
       "council": {
         "enabled": false,
         "mcps": []

@@ -20,7 +20,7 @@ export const ROSTER = Object.freeze([
 export const BASE_ROLE_IDS = Object.freeze(['orchestrator', 'explorer', 'oracle', 'designer', 'fixer', 'observer']);
 
 /** Council seats; every seat is a read-only councillor. */
-export const COUNCILLOR_ROLE_IDS = Object.freeze(['councillor-alpha', 'councillor-beta', 'councillor-gamma']);
+export const COUNCILLOR_ROLE_IDS = Object.freeze(['councillor-alpha', 'councillor-beta', 'councillor-gamma', 'councillor-delta']);
 
 /** Spec name for the seat roster. */
 export const COUNCIL_SEATS = COUNCILLOR_ROLE_IDS;

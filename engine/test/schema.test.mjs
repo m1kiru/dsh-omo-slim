@@ -133,7 +133,7 @@ test('validateConfig accepts council.seats as an alternative to presets', () => 
   assert.deepEqual(good.errors, []);
 
   const bad = validateConfig({
-    council: { seats: [{ id: 'delta' }, { id: 'alpha' }, { id: 'alpha' }, { enabled: true }] },
+    council: { seats: [{ id: 'omega' }, { id: 'alpha' }, { id: 'alpha' }, { enabled: true }] },
   });
   assert.equal(bad.valid, false);
   const failed = paths(bad.errors);

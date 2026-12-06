@@ -23,7 +23,7 @@ export const BASE_ROLE_IDS = Object.freeze([
 ]);
 
 /** Council seat slots; a seat is a read-only councillor. */
-export const SEAT_IDS = Object.freeze(['alpha', 'beta', 'gamma']);
+export const SEAT_IDS = Object.freeze(['alpha', 'beta', 'gamma', 'delta']);
 /** Council seat role ids, matching the preset's fixed roster. */
 export const SEAT_ROLE_IDS = Object.freeze(SEAT_IDS.map((seat) => `councillor-${seat}`));
 /** Synthesis-only council role. */

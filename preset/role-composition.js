@@ -23,6 +23,7 @@
 
 import { hostImport } from './bridge.js';
 import { loadConfig, bindProfileContext } from './config.js';
+import { installGrants, listAllowsSomething } from './grants.js';
 import {
   composeRolePersona, effectiveRoleFilter, fitFilterToKnown, isSubagent, roleDefinition, roleIdForAgent,
   rolePersonaBody,
@@ -47,17 +48,16 @@ export function roleFilter(roleId, roleConfig = {}, definition = {}) {
   return effectiveRoleFilter(roleId, roleConfig, definition);
 }
 
-/**
- * Deny calls into MCP servers outside a role's grant list. Host-global MCP
- * tools are inherited by every agent and may connect after the child is
- * created, so the check runs per call rather than over a tool snapshot.
- * @returns a `tools.guard()` callback.
- */
-export function mcpGrantGuard(roleId, grants) {
-  return ({ name: toolName }) => {
-    if (!toolName.startsWith('mcp__')) return undefined;
-    if (grants.some((server) => toolName.startsWith('mcp__' + server + '__'))) return undefined;
-    return 'role "' + roleId + '" is not granted the MCP tool ' + toolName;
+/** The omo-slim `mcps` / `skills` / `permission` facts for one agent. */
+export function grantFacts(preset, roleId, roleConfig = {}) {
+  const orchestrator = roleId === 'orchestrator';
+  return {
+    label: orchestrator ? 'the orchestrator' : 'role "' + roleId + '"',
+    // Upstream defaults: the orchestrator gets every server but context7, a role none.
+    mcps: roleConfig.mcps ?? (orchestrator ? ['*', '!context7'] : []),
+    disabledMcps: preset.disabledMcps,
+    ...(Array.isArray(roleConfig.skills) ? { skills: roleConfig.skills } : {}),
+    ...(preset.permissions?.[roleId] ? { permission: preset.permissions[roleId] } : {}),
   };
 }
 
@@ -66,10 +66,19 @@ export function mcpGrantGuard(roleId, grants) {
  * @param agent - the child agent (a non-subagent is ignored).
  * @param ctx - a context in the preset composition (for configuration/logging).
  * @param scopeOf - the host's scope helper.
+ * The top-level agent gets only the grants of its `orchestrator` entry.
  * @returns 'ok', 'skipped', or throws when `restrict` is unavailable/fails.
  */
 export async function composeChild(agent, ctx, scopeOf) {
-  if (!isSubagent(agent) || applied.has(agent)) return 'skipped';
+  if (applied.has(agent)) return 'skipped';
+  if (!isSubagent(agent)) {
+    const preset = loadConfig(ctx);
+    const tools = agent.ctx?.get?.('tools') ?? agent.ctx?.tools;
+    if (!preset.mcpGrants || tools === undefined) return 'skipped';
+    applied.add(agent);
+    installGrants(agent, tools, grantFacts(preset, 'orchestrator', preset.orchestrator), scopeOf(agent.ctx));
+    return 'ok';
+  }
   const roleId = roleIdForAgent(agent);
   if (roleId === undefined || roleDefinition(roleId, ctx) === undefined) return 'skipped';
   const preset = loadConfig(ctx);
@@ -96,16 +105,24 @@ export async function composeChild(agent, ctx, scopeOf) {
     ctx.logger?.warn?.('dsh-omo-slim: role "%s": persona section failed: %s', roleId, String(error?.message ?? error));
   }
 
-  const filter = roleFilter(roleId, roleConfig, roleConfig.definition);
+  let filter = roleFilter(roleId, roleConfig, roleConfig.definition);
+  // A role granted skills by omo-slim needs the `skill` tool the DSH baseline
+  // denies; the grant guard then limits which skills it may load.
+  if (preset.mcpGrants && filter?.deny && listAllowsSomething(roleConfig.skills)) {
+    const deny = filter.deny.filter((entry) => entry !== 'skill');
+    const { deny: _dropped, ...rest } = filter;
+    filter = deny.length > 0 ? { ...rest, deny } : (rest.allow ? rest : undefined);
+  }
   if (filter === undefined && !preset.mcpGrants) return 'ok';
   const tools = agent.ctx.get?.('tools') ?? agent.ctx.tools;
-  // Same boundary rule as restrict below: no catch.
-  if (preset.mcpGrants) tools.guard(mcpGrantGuard(roleId, roleConfig.mcps ?? []));
-  if (filter === undefined) return 'ok';
-  const known = tools?.view?.(scopeOf(agent.ctx))?.restrictableNames;
-  // No catch: this is the role's permission boundary. A host that cannot
-  // enforce it must fail the delegation, not run the child unconstrained.
-  tools.restrict(fitFilterToKnown(filter, known));
+  if (filter !== undefined) {
+    const known = tools?.view?.(scopeOf(agent.ctx))?.restrictableNames;
+    // No catch: this is the role's permission boundary. A host that cannot
+    // enforce it must fail the delegation, not run the child unconstrained.
+    tools.restrict(fitFilterToKnown(filter, known));
+  }
+  // Same boundary rule: a failed grant installation fails the delegation.
+  if (preset.mcpGrants) installGrants(agent, tools, grantFacts(preset, roleId, roleConfig), scopeOf(agent.ctx));
   return 'ok';
 }
 

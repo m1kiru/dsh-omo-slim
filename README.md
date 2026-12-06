@@ -136,6 +136,7 @@ The document shape is validated by `engine/schema.js`
 | `acpAgents` | object | ACP agent definitions. |
 | `marketplace` | marketplace | Upstream marketplace settings. |
 | `webfetch` | any | Upstream fetch policy passthrough. |
+| `dcp` | object | Pruning strategies and custom prompts (see *Pruning*). |
 | `tmux` | any | Upstream tmux settings passthrough. |
 | `questionTimeoutMs` | number | `ask_user_question` foreground timeout. |
 | `tui` | boolean | TUI presentation flag. |
@@ -151,6 +152,108 @@ The document shape is validated by `engine/schema.js`
 Only the role, council, MCP and hook keys change behaviour in this port; the
 rest are accepted so an upstream document loads unchanged. Schema details live
 in `engine/schema.js`.
+
+## OpenCode parity
+
+The profile this package was ported from ran a few OpenCode plugins that had
+no upstream equivalent in omo-slim. They are ported here as preset rows, and
+each one says what it could not carry over.
+
+### Bounded tool output
+
+`output-retention` caps the text a tool result hands to the model at 300 lines
+and 16 KiB of UTF-8, the numbers the OpenCode profile used. The cut never
+splits a UTF-8 sequence, and the block ends with a notice that says how much
+was dropped and asks for a narrower slice instead of the same output again. A
+failed result is left untouched: an error message is the one text the model
+has to read in full.
+
+DSH ships the same idea as a host primitive
+(`@deepseek-ai/dsh-output-retention`); this row reimplements the two caps
+locally because the upstream numbers are a profile choice, not a host default.
+
+### Cache lifecycle
+
+The OpenCode side ran a cache manager: per-session TTL buckets and a keepalive
+ping so a long session does not pay for a cold prefix. DSH has no prompt-cache
+control seam - the provider owns the cache and no request option extends a TTL -
+so the keepalive is **not** portable and this port does not fake it. What is
+portable is the bookkeeping: `cache-lifecycle` watches the same usage
+counters as `cache-monitor` and reports a session whose cache lapsed after the
+TTL, which is the moment that session starts paying full price for its prefix
+again.
+
+### Pruning
+
+The `dcp` block carries the pruning strategies and the custom prompts:
+
+```jsonc
+{
+  "dcp": {
+    "thresholdRatio": 0.8,
+    "dedup": true,
+    "purgeErrors": true,
+    "maxItems": 10,
+    "maxItemChars": 200,
+    "protectedTools": ["write", "edit", "apply_patch"],
+    "roundInterval": 50,
+    "notice": false,
+    "language": "en",
+    "customPrompts": { "expiry": "Drop stale tool output first." }
+  }
+}
+```
+
+The strategies are host policy, not preset behaviour: they belong to a host row
+in the profile patch.
+
+```yaml
+- id: compaction-basic
+  name: '@deepseek-ai/dsh-compaction-basic'
+  config:
+    thresholdRatio: 0.8
+```
+
+A profile that wants the deterministic DCP backend
+(`@aiwayds/dsh-dcp`) uses its knobs instead; the two rows are not combined, and
+`dsh-dcp` disables the default LLM summarizer on its own.
+
+The custom prompts are **not** summarizer prompts. The DSH DCP backend is
+deterministic and never calls a model, so a prompt cannot steer it. They are
+carried into the orchestrator persona as guidance for its own context
+handling, and the port says so in the prompt itself.
+
+### Provider balance
+
+`quota-probe` registers one read-only model-facing tool, `quota_status`. It
+asks the balance endpoint the row config or the environment names
+(`DSH_QUOTA_ENDPOINT` / `CLAUDEHUB_BALANCE_URL`, key from `DSH_QUOTA_API_KEY` /
+`CLAUDEHUB_API_KEY`) and reports what is left. The endpoint is configuration,
+not a guess: with no endpoint the tool says exactly that, and it never invents a
+number or logs a key.
+
+### media-gen
+
+The bundled `media-gen` agent is a custom agent with a closed tool surface:
+`read`, `generate_image`, `image_generate_advanced` and `video_generate` are
+allowed, everything else is denied. The names are the media tools a profile
+may mount, and the prompt tells the agent to use the one that is actually
+mounted rather than guessing a name.
+
+### DSH-native packages this port expects
+
+| Need | Package | DSH line |
+| --- | --- | --- |
+| RTK output compression | `@jayyuen66/dsh-rtk` | `^0.2.3-alpha.3` (the alpha line) |
+| Deterministic pruning | `@aiwayds/dsh-dcp` | `>=0.2.0-rc.2` |
+| Host compaction policy | `@deepseek-ai/dsh-compaction-basic` | host default threshold `0.8` |
+| Retention primitive | `@deepseek-ai/dsh-output-retention` | `0.0.1-rc.5` |
+
+`@deeptrial/dsh-bash-rtk` is the other RTK plugin, and it is a different
+thing: it replaces the bash executor and pins the `0.0.1-rc.x` host packages,
+so it does not satisfy a peer set on the alpha line. A profile that installs
+the host at `@alpha` wants `@jayyuen66/dsh-rtk`; the README of such a profile
+has to name the package it actually installs.
 
 ## Roles
 
@@ -197,6 +300,9 @@ does on DSH depends on which mechanism this line confirms:
 | `council-inject` | implemented | Silences the Council Mode section while the council role rows stay mounted. |
 | `chat-headers` | inert | Upstream stamps an OpenCode/Copilot-specific header; the DSH header contract does not allow it. Warns once: `chat-headers: not supported on this DSH line`. |
 | `foreground-fallback` | inert | DSH delegation is background-first and has no foreground/sync argument or retry-time model-switch hook, so there is nothing to match. Warns once: `foreground-fallback: not supported on this DSH line`. |
+| `output-retention` | implemented | `tools/post-execute` accept decision: the model-facing text of a tool result is capped at 300 lines / 16 KiB, with a notice that says what was dropped. |
+| `cache-lifecycle` | implemented | `session/event` observer over `assistant/message` usage: per-session prompt-cache TTL bookkeeping, reporting a cache that lapsed after the TTL. |
+| `quota-probe` | implemented | One read-only model-facing tool `quota_status` against a configured provider balance endpoint. |
 
 Unknown names are kept as no-ops with a single `not implemented in DSH port v1`
 warning. Inert names are not silently ignored: the module is honest about having

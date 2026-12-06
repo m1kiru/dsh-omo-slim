@@ -14,6 +14,21 @@
     "marketplace_manage",
     "acp_run"
   ],
+  // DCP (dynamic context pruning): стратегии прунинга и кастомные промпты.
+  // Стратегии едут в строку хоста (compaction-basic или dsh-dcp), кастомные
+  // промпты становятся указанием оркестратору: DSH-ирунер детерминированный,
+  // модель он не зовёт.
+  "dcp": {
+    "thresholdRatio": 0.8,
+    "dedup": true,
+    "purgeErrors": true,
+    "maxItems": 10,
+    "maxItemChars": 200,
+    "protectedTools": ["write", "edit", "apply_patch"],
+    "roundInterval": 50,
+    "notice": false,
+    "language": "en"
+  },
   // Корневой блок agents — источник истины по агенту (пресеты ниже задают
   // только модель/skills/mcps). media-gen пишет файлы через плагин
   // plugins/media-gen.ts, поэтому edit/bash/task запрещены.
@@ -30,10 +45,11 @@
       "permission": {
         "*": "deny",
         "read": "allow",
+        "generate_image": "allow",
         "image_generate_advanced": "allow",
         "video_generate": "allow"
       },
-      "prompt": "Ты media-gen. Единственная задача: по промпту пользователя вызвать инструмент media-плагина (image_generate_advanced, либо video_generate при включённом флаге), дождаться файла и вернуть путь."
+      "prompt": "Ты media-gen. Единственная задача: по промпту пользователя вызвать media-инструмент, который реально смонтирован (generate_image, image_generate_advanced, либо video_generate при включённом флаге), дождаться файла и вернуть путь. Не выдумывай имя инструмента: сначала посмотри список доступных инструментов и возьми тот, что есть."
     },
     // Синтезатор Council: собирает ответы мест в один отчёт. Все модели —
     // claudehub.

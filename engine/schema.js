@@ -44,6 +44,9 @@ const HOOK_NAMES = [
   'absolute-path-rescue',
   'apply-patch',
   'council-inject',
+  'output-retention',
+  'cache-lifecycle',
+  'quota-probe',
 ];
 const COMMAND_NAMES = ['implement', 'interview', 'deepwork', 'reflect', 'preset', 'killall', 'subagent'];
 const COMPANION_POSITIONS = ['bottom-right', 'bottom-left', 'top-right', 'top-left'];
@@ -87,6 +90,7 @@ const TOP_LEVEL_KINDS = {
   marketplace: 'marketplace',
   tmux: 'any',
   mcpServers: 'mcpServers',
+  dcp: 'object',
 };
 
 /**

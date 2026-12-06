@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { hostBaseUrl } from './bridge.js';
 import { assertNativePresetRegistry } from '../lib/host-version.js';
+import { dcpGuidanceText, resolveDcpConfig } from '../engine/dcp.js';
 import { PERSONAS } from './personas.js';
 import { mountRoleRows, applyHookGating, hookGatingFor, loadConfig, promptPersonas, promptCandidateDirs } from './config.js';
 //
@@ -189,6 +190,15 @@ export const plugins = [
       { id: 'phase-reminder', name: here('phase-reminder.js') },
       { id: 'sandbox-strip', name: here('sandbox-strip.js') },
       { id: 'tool-loop-guard', name: here('tool-loop-guard.js') },
+      // Bounded model-facing tool output (300 lines / 16 KiB). It sits after
+      // sandbox-strip and tool-loop-guard on purpose: the first listener that
+      // returns a content decision consumes the waterfall, so the safety note
+      // and the repeat warning must be allowed to win.
+      { id: 'output-retention', name: here('output-retention.js'), config: { maxLines: 300, maxBytes: 16384 } },
+      // The cache manager port: prompt-cache TTL bookkeeping per session.
+      { id: 'cache-lifecycle', name: here('cache-lifecycle.js'), config: { ttlMs: 300000 } },
+      // The provider balance probe: one read-only model-facing tool.
+      { id: 'quota-probe', name: here('quota-probe.js') },
       // R3 config-gated hooks: each row is a single confirmed mechanism
       // (pre-execute guard, session/event observer, or goal-fed section) and
       // `disabled_hooks` drops it. Nothing here widens the tool schema.
@@ -341,6 +351,23 @@ const HOST_DECIDED_ROWS = new Map([
 const MISSING_ENTRY_CODES = new Set(['ERR_PACKAGE_PATH_NOT_EXPORTED', 'MODULE_NOT_FOUND']);
 
 /** The orchestrator prompt with the omo-slim prompt files applied. */
+/**
+ * The dcp custom prompts for the orchestrator, when the document carries them.
+ * A malformed block is skipped here: the schema already reported it, and the
+ * orchestrator must still start.
+ * @param {Record<string, unknown>} document - the loaded config document.
+ * @returns {string}
+ */
+function dcpGuidanceFor(document) {
+  const block = document?.config?.dcp;
+  if (block === undefined || block === null) return '';
+  try {
+    return dcpGuidanceText(resolveDcpConfig(block));
+  } catch {
+    return '';
+  }
+}
+
 function orchestratorPersona(ctx, document) {
   try {
     const presetName = document?.preset ?? loadConfig(ctx).preset;
@@ -352,7 +379,8 @@ function orchestratorPersona(ctx, document) {
       ctx.logger?.warn?.('dsh-omo-slim: the orchestrator prompt file contains {{...}}; using the built-in persona');
       return PERSONA;
     }
-    return personas.orchestrator;
+    const guidance = dcpGuidanceFor(document);
+    return guidance === '' ? personas.orchestrator : personas.orchestrator + '\n\n' + guidance;
   } catch (error) {
     ctx.logger?.warn?.('dsh-omo-slim: orchestrator prompt files skipped: %s', String(error?.message ?? error));
     return PERSONA;

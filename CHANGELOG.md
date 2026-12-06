@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### OpenCode parity (R11)
+
+- `output-retention`: the model-facing text of a tool result is capped at 300
+  lines / 16 KiB, with a notice that says what was dropped. UTF-8 sequences are
+  never split; failed results are left untouched.
+- `cache-lifecycle`: per-session prompt-cache TTL bookkeeping. The keepalive
+  ping of the OpenCode cache manager is not portable to DSH, and the port says
+  so instead of faking it.
+- `dcp` block: the pruning strategies resolve into host policy rows
+  (`compaction-basic` or `dsh-dcp`), and the custom prompts become orchestrator
+  guidance. The deterministic DSH backend never calls a model, so the prompts
+  do not steer the pruner, and the port says so in the prompt itself.
+- `quota-probe`: one read-only model-facing tool `quota_status` that reads the
+  provider balance from a configured endpoint.
+- The bundled `media-gen` agent may now call `generate_image` next to
+  `image_generate_advanced` and `video_generate`, and its prompt tells it to
+  use the media tool that is actually mounted.
+
+
 ### Settings that now take effect (R10)
 
 - Orchestrator prompt files (`orchestrator_append.md`) are applied to the main agent.

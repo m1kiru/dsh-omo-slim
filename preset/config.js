@@ -413,6 +413,18 @@ export function bundledCardDefaults() {
   return { presets, mcpNames: [...mcpNames] };
 }
 
+/**
+ * The shipped orchestrator permissions (opencode-config `agents.orchestrator`):
+ * no direct edits, shell or media generation; reading stays allowed.
+ * `agents.orchestrator.permission` in a document replaces it.
+ */
+const ORCHESTRATOR_PERMISSION = {
+  orchestrator: {
+    edit: 'deny', shell: 'deny', image_generate_advanced: 'deny', video_generate: 'deny',
+    ast_grep_replace: 'deny', read: 'allow', grep: 'allow', glob: 'allow',
+  },
+};
+
 /** One upstream model value (string, {id, variant} or a list) as route entries. */
 function modelEntries(value) {
   return (Array.isArray(value) ? value : [value]).map((item) => {
@@ -1046,9 +1058,12 @@ export function loadConfig(ctx) {
     : { ...orchestrator, ...orchestratorRoute };
   const chains = roleChains([doc, ...(bundledActive ? [rawBundled] : [])], engineConfig.preset,
     roles, routedOrchestrator, bundledActive ? council : undefined);
-  const permissions = Object.fromEntries(Object.entries(effectiveDocument.agents ?? {})
-    .filter(([, agent]) => isRecord(agent?.permission))
-    .map(([roleId, agent]) => [roleId, { ...agent.permission }]));
+  const permissions = Object.fromEntries(Object.entries({
+    ...(bundledActive ? ORCHESTRATOR_PERMISSION : {}),
+    ...Object.fromEntries(Object.entries(effectiveDocument.agents ?? {})
+      .filter(([, agent]) => isRecord(agent?.permission))
+      .map(([roleId, agent]) => [roleId, { ...agent.permission }])),
+  }));
   const document = {
     source,
     preset: engineConfig.preset,

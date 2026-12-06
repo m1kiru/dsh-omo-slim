@@ -59,3 +59,9 @@ test('default grants match upstream when a list is absent', () => {
   assert.deepEqual(grantFacts(preset, 'fixer', {}).mcps, []);
   assert.equal('skills' in grantFacts(preset, 'fixer', {}), false);
 });
+
+test('OpenCode permission names expand to DSH tools', () => {
+  const decide = toolDecision({ label: 'the orchestrator', permission: { edit: 'deny', shell: 'deny', read: 'allow' } });
+  for (const name of ['edit', 'write', 'apply_patch', 'bash', 'pwsh']) assert.match(decide(name), /no permission/, name);
+  for (const name of ['read', 'grep', 'subagent_explorer']) assert.equal(decide(name), undefined, name);
+});

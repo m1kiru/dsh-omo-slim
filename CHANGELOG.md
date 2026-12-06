@@ -9,7 +9,7 @@
 - Model chains and the root `fallback` block (`maxRetries`, `retryDelayMs`): on request failure the retried request moves down the chain (`preset/model-router.js`).
 - Council: seat models from `council.presets` and the synthesizer model from `agents.council`. A fourth seat `councillor-delta` (`subagent_councillor_delta`) was added so the four upstream seats fit.
 - `skills` per role are enforced on the `skill` tool; `mcps` now also covers the orchestrator (default `["*", "!context7"]`) and denied MCP tools are hidden from the model, not only blocked; `disabled_mcps` is honoured.
-- `agents.<id>.permission` (for example media-gen) is enforced as a tool guard.
+- `agents.<id>.permission` (for example media-gen) is enforced as a tool guard. The orchestrator ships with opencode-config permissions: no edit/write/apply_patch, no bash/pwsh; `agents.orchestrator.permission` replaces them.
 - Subagents no longer see MCP servers they were not granted (breaking-change check against upstream 3.0.9: none affects the translated keys; removed upstream keys such as `fallback.timeoutMs` are ignored).
 
 

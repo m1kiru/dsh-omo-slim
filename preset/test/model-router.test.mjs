@@ -88,3 +88,10 @@ test('agent/request keeps the fixed route and effort on selection-API hosts', ()
     keepSelection({ provider: 'a', model: 'one', reasoningEffort: 'high', maxTokens: 9, temperature: 0.1 }, resolved),
     { provider: 'a', model: 'two', maxTokens: 100, temperature: 0.1 });
 });
+
+test('the bundled preset ships the orchestrator permissions', async () => {
+  const { loadConfig } = await import('../config.js');
+  const loaded = loadConfig();
+  assert.equal(loaded.permissions.orchestrator.edit, 'deny');
+  assert.equal(loaded.permissions.orchestrator.shell, 'deny');
+});

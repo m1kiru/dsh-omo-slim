@@ -26,13 +26,34 @@ function mcpServerOf(toolName, servers) {
   return servers.find((server) => rest.startsWith(server + '__')) ?? rest.split('__')[0];
 }
 
+/** OpenCode permission names and the DSH tools they cover. */
+const PERMISSION_TOOLS = {
+  edit: ['edit', 'write', 'apply_patch'],
+  shell: ['bash', 'pwsh'],
+  bash: ['bash', 'pwsh'],
+  webfetch: ['web_fetch'],
+  websearch: ['web_search'],
+  subagent: ['subagent', 'subagent_fork'],
+};
+
+/** Expand OpenCode permission keys to DSH tool names; "*" and DSH names pass through. */
+export function expandPermission(permission) {
+  const out = {};
+  for (const [key, value] of Object.entries(permission ?? {})) {
+    if (typeof value !== 'string') continue;
+    for (const name of PERMISSION_TOOLS[key] ?? [key]) out[name] = value;
+  }
+  return out;
+}
+
 /**
  * Build the decision for one agent.
  * @param facts - { label, mcps?, disabledMcps?, skills?, permission? }; an
  *   absent list leaves that surface unrestricted.
  * @returns (toolName, args) => denial reason, or undefined when allowed.
  */
-export function toolDecision({ label, mcps, disabledMcps = [], skills, permission }) {
+export function toolDecision({ label, mcps, disabledMcps = [], skills, permission: rawPermission }) {
+  const permission = rawPermission === undefined ? undefined : expandPermission(rawPermission);
   return (toolName, args) => {
     if (permission !== undefined && (permission[toolName] ?? permission['*']) === 'deny') {
       return label + ' has no permission for the tool ' + toolName;
